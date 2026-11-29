@@ -136,13 +136,14 @@ Règles : 1 à 3 candidats (pressages plausibles différents, le plus probable e
 async function identify(){
   S.view="identify";S.step=1;S.err="";S.cands=[];render();
   try{
-    const key=LS("vs_akey");if(!key)throw new Error("Renseigne ta clé API Anthropic dans Réglages.");
+    const key=LS("vs_gkey");if(!key)throw new Error("Renseigne ta clé Gemini dans Réglages.");
     const blob=await shrink(S.file,1400,0.85),data=await b64(blob);
     S.step=2;render();
-    const r=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"content-type":"application/json","x-api-key":key,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},
-      body:JSON.stringify({model:LS("vs_model")||"claude-sonnet-5-5",max_tokens:1500,messages:[{role:"user",content:[{type:"image",source:{type:"base64",media_type:"image/jpeg",data}},{type:"text",text:PROMPT(S.fmt)}]}]})});
-    if(!r.ok){let m="";try{m=(await r.json()).error.message}catch(e){}throw new Error("API Anthropic "+r.status+" : "+m);}
-    const j=await r.json(),txt=(j.content||[]).map(x=>x.text||"").join(""),m=txt.match(/\{[\s\S]*\}/);
+    const model=LS("vs_model")||"gemini-2.5-flash";
+    const r=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",{method:"POST",headers:{"content-type":"application/json","x-goog-api-key":key},
+      body:JSON.stringify({contents:[{parts:[{inline_data:{mime_type:"image/jpeg",data}},{text:PROMPT(S.fmt)}]}],generationConfig:{responseMimeType:"application/json",temperature:0.2}})});
+    if(!r.ok){let m="";try{m=(await r.json()).error.message}catch(e){}throw new Error("Gemini "+r.status+" : "+m);}
+    const j=await r.json(),txt=((((j.candidates||[])[0]||{}).content||{}).parts||[]).map(x=>x.text||"").join(""),m=txt.match(/\{[\s\S]*\}/);
     if(!m)throw new Error("Réponse illisible.");
     S.step=3;render();
     S.cands=((JSON.parse(m[0]).candidates)||[]).filter(c=>c&&(c.artist||c.title));
@@ -308,7 +309,7 @@ function vColl(){
 
 function vSet(){
   const f=(l,k,ph,type)=>{const i=h("input",{type:type||"text",placeholder:ph});i.value=LS(k);i.addEventListener("input",()=>LS(k,i.value.trim()));return h("div",null,h("label",{class:"f",text:l}),i);};
-  return [head("Réglages"),h("main",null,f("ID client Google (OAuth, type Web)","vs_gclient","xxxx.apps.googleusercontent.com"),f("Clé API Anthropic","vs_akey","sk-ant-…","password"),f("Modèle (optionnel)","vs_model","claude-sonnet-5-5"),
+  return [head("Réglages"),h("main",null,f("ID client Google (OAuth, type Web)","vs_gclient","xxxx.apps.googleusercontent.com"),f("Clé API Gemini (gratuite)","vs_gkey","AIza…","password"),f("Modèle (optionnel)","vs_model","gemini-2.5-flash"),
    h("p",{class:"note",text:"Ces valeurs restent uniquement sur ce téléphone. Voir le guide LISEZMOI pour les créer."}))];}
 function render(){
   const app=$("#app");app.replaceChildren();
