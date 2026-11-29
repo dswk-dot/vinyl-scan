@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="theme-color" content="#0a0e18"><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><script src="https://accounts.google.com/gsi/client" async defer></script>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Vinyl Smart Scan – Collection</title>
+<style>
+:root{--bg:#0a0e18;--card:#111827;--card2:#0f1521;--line:#1f2937;--gold:#d4b25a;--gold2:#b8943c;--text:#f3f4f6;--mut:#9ca3af;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:#000;color:var(--text);font:15px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+#app{max-width:520px;margin:0 auto;min-height:100vh;min-height:100dvh;background:var(--bg);display:flex;flex-direction:column;position:relative;padding-top:env(safe-area-inset-top)}
+header{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;min-height:56px;position:sticky;top:0;background:var(--bg);z-index:5}
+header h1{font-size:18px;font-weight:600;margin:0;flex:1;text-align:center}
+.iconbtn{background:none;border:0;color:var(--text);font-size:22px;width:44px;height:36px;text-align:left;cursor:pointer;padding:0}
+.pill{border:1px solid #2a3344;background:#161d2c;color:var(--text);border-radius:999px;padding:6px 12px;font-size:13px;cursor:pointer;min-width:44px}
+.right{min-width:70px;text-align:right;color:var(--mut);font-size:14px;background:none;border:0;cursor:pointer}
+main{flex:1;padding:0 16px 24px;display:flex;flex-direction:column;gap:12px}
+.vf{position:relative;height:46vh;min-height:300px;border-radius:14px;overflow:hidden;background:#d9d6cf;display:flex;align-items:center;justify-content:center;margin:0 -16px}
+.vf img{width:100%;height:100%;object-fit:cover}
+.vf .ph{color:#444;text-align:center;padding:20px;font-size:14px}
+.hint{position:absolute;left:14px;right:14px;bottom:14px;background:rgba(15,18,28,.88);border:1px solid #2a3344;border-radius:14px;padding:10px 14px;font-size:14px}
+.hint small{display:block;color:var(--mut);margin-top:2px}
+.shutter{align-self:center;width:84px;height:84px;border-radius:50%;border:0;background:radial-gradient(circle at 35% 30%,#e8cf8a,var(--gold2));display:flex;align-items:center;justify-content:center;cursor:pointer;margin:18px 0 6px;box-shadow:0 0 0 5px rgba(212,178,90,.18)}
+.shutter svg{width:36px;height:36px}
+.row{display:flex;gap:10px;align-items:center}
+.banner{display:flex;align-items:center;gap:10px;background:#1a1810;border:1px solid #4a3f1c;color:var(--gold);border-radius:12px;padding:13px 14px;font-weight:600}
+.banner .sp{margin-left:auto}
+.tag{font-size:11px;letter-spacing:.06em;border-radius:6px;padding:3px 7px;border:1px solid #333;color:var(--mut);text-transform:uppercase}
+.step{display:flex;gap:12px;align-items:flex-start;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:13px 14px}
+.step b{display:block}.step span{color:var(--mut);font-size:13px}
+.dot{width:22px;height:22px;border-radius:50%;border:2px solid #3b4252;flex:none;margin-top:1px}
+.dot.on{border-color:var(--gold);border-top-color:transparent;animation:sp 1s linear infinite}
+.dot.done{background:var(--gold);border-color:var(--gold);position:relative}
+.dot.done:after{content:"✓";position:absolute;inset:0;color:#111;font-size:13px;text-align:center;line-height:18px;font-weight:700}
+@keyframes sp{to{transform:rotate(360deg)}}
+.bar{height:4px;border-radius:4px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;width:30%;background:var(--gold);animation:bar 1.6s ease-in-out infinite}
+@keyframes bar{0%{margin-left:-30%}100%{margin-left:100%}}
+.cap{text-align:center;color:var(--mut);font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.card.top{border-color:#3a3320}
+.mrow{display:flex;gap:12px;align-items:flex-start}
+.thumb{width:54px;height:54px;border-radius:8px;object-fit:cover;background:#222;flex:none}
+.mt{font-weight:600}.mm{color:var(--mut);font-size:12.5px;margin-top:2px}
+.badge{font-size:11px;border-radius:6px;padding:2px 7px;font-weight:600;border:1px solid}
+.b-strong{color:var(--ok);border-color:#14532d;background:#0c2417}
+.b-likely{color:var(--warn);border-color:#6b4a0b;background:#2a1d05}
+.b-uncertain{color:var(--bad);border-color:#7f1d1d;background:#2a0d0d}
+.pick{margin-left:auto;width:42px;height:42px;border-radius:10px;border:1px solid #2a3344;background:#162033;color:var(--ok);font-size:20px;cursor:pointer;flex:none}
+.how{font-size:12.5px;color:var(--mut);border-top:1px solid var(--line);padding-top:8px}
+.how li{margin:2px 0}
+.btn{background:linear-gradient(#e0c379,var(--gold2));color:#1a1405;border:0;border-radius:12px;padding:15px;font-weight:700;font-size:16px;width:100%;cursor:pointer}
+.btn.sec{background:#161d2c;color:var(--text);border:1px solid #2a3344;font-weight:600}
+.btn:disabled{opacity:.5}
+.bottom{position:sticky;bottom:0;background:linear-gradient(transparent,var(--bg) 30%);padding:18px 16px calc(12px + env(safe-area-inset-bottom));margin:0 -16px}
+h2{font-size:13px;color:var(--gold);letter-spacing:.08em;text-transform:uppercase;margin:12px 0 2px}
+label.f{display:block;font-size:12px;color:var(--mut);margin-bottom:3px}
+input,select,textarea{width:100%;background:#0d1320;border:1px solid #263044;color:var(--text);border-radius:10px;padding:10px 11px;font:inherit}
+textarea{min-height:60px;resize:vertical}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.g3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+.src{display:grid;grid-template-columns:92px 1fr 92px;gap:6px;align-items:center}
+.src a{color:var(--gold);text-decoration:none;font-weight:600;font-size:13px}
+.src input,.src select{padding:8px;font-size:13px}
+.eur{font-size:13px;color:var(--gold);margin-top:6px}
+.note{font-size:12.5px;color:var(--mut)}
+.err{background:#2a0d0d;border:1px solid #7f1d1d;color:#fca5a5;border-radius:10px;padding:10px 12px;font-size:13px}
+.okbox{background:#0c2417;border:1px solid #14532d;color:#86efac;border-radius:10px;padding:12px;font-size:14px}
+nav{display:flex;border-top:1px solid var(--line);background:#080b13;position:sticky;bottom:0;padding-bottom:env(safe-area-inset-bottom);z-index:6}
+nav button{flex:1;background:none;border:0;color:var(--mut);padding:10px 0 9px;font-size:12px;cursor:pointer}
+nav button.on{color:var(--gold)}nav b{display:block;font-size:20px;font-weight:400}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px}.stat b{display:block;font-size:19px;color:var(--gold)}.stat span{font-size:12px;color:var(--mut)}
+.ci{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer}
+.ci .t{font-weight:600}.ci .s{color:var(--mut);font-size:12.5px}.ci .p{color:var(--gold);font-size:13px;margin-top:2px}
+.ci pre{white-space:pre-wrap;font:12.5px/1.4 inherit;color:var(--mut);margin:8px 0 0}
+.ci a{color:var(--gold)}
+.todo{color:var(--warn);font-size:11.5px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+"use strict";
+const SHEET_ID="1d4E9Hf6KEf1p3HQSHj-4LYh8JYp2cfA8tkesflRr4Sw", TAB="Disques";
+const SHEET_URL="https://docs.google.com/spreadsheets/d/"+SHEET_ID+"/edit";
+const SRV_SHEETS="Google Sheets", SRV_DRIVE="Google Drive";
+const SOURCES=[
+ ["YouTube",q=>"https://www.youtube.com/results?search_query="+q],
+ ["SoundCloud",q=>"https://soundcloud.com/search?q="+q],
+ ["Bandcamp",q=>"https://bandcamp.com/search?q="+q],
+ ["Spotify",q=>"https://open.spotify.com/search/"+q],
+ ["Deezer",q=>"https://www.deezer.com/search/"+q],
+ ["Apple Music",q=>"https://music.apple.com/search?term="+q],
+ ["Beatport",q=>"https://www.beatport.com/search?q="+q],
+ ["Traxsource",q=>"https://www.traxsource.com/search?term="+q],
+ ["Juno",q=>"https://www.junodownload.com/search/?q%5Ball%5D%5B%5D="+q],
+ ["Discogs",q=>"https://www.discogs.com/search/?type=release&q="+q]
+];
+const STATES=[["","—"],["complet","Complet"],["extrait","Extrait"],["absent","Absent"]];
+const S={tab:"scan",view:"scan",fmt:"Vinyl",file:null,preview:null,step:0,cands:[],err:"",rec:null,saveMsg:"",saved:null,coll:null,collErr:"",q:"",todo:false,open:null,rates:{usd:0.87,gbp:1.15}};
+try{const r=JSON.parse(localStorage.getItem("vs_rates")||"null");if(r&&r.usd&&r.gbp)S.rates=r;}catch(e){}
+
+function h(tag,a,...kids){const e=document.createElement(tag);for(const k in(a||{})){const v=a[k];if(v==null||v===false)continue;if(k==="class")e.className=v;else if(k==="text")e.textContent=v;else if(k.slice(0,2)==="on")e.addEventListener(k.slice(2),v);else e.setAttribute(k,v===true?"":v);}for(const c of kids.flat()){if(c==null||c===false)continue;e.append(c&&c.nodeType?c:document.createTextNode(String(c)));}return e;}
+function link(href,text){return /^https:\/\//.test(href)?h("a",{href,target:"_blank",rel:"noopener noreferrer",text}):h("span",{text});}
+const CAM='<svg viewBox="0 0 24 24" fill="none" stroke="#1a1405" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>';
+function svg(s){const d=document.createElement("span");d.innerHTML=s;return d.firstChild;}
+
+/* ---------- connecteurs (Google REST) ---------- */
+const LS=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k)||"";localStorage.setItem(k,v)}catch(e){}return v};
+let TOK=null,TOKEXP=0;
+function gToken(){return new Promise((ok,ko)=>{
+  if(TOK&&Date.now()<TOKEXP-60000)return ok(TOK);
+  const cid=LS("vs_gclient");if(!cid)return ko(new Error("Renseigne l'ID client Google dans Réglages."));
+  if(!window.google||!google.accounts)return ko(new Error("Service Google non chargé (connexion internet ?)."));
+  const c=google.accounts.oauth2.initTokenClient({client_id:cid,scope:"https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file",callback:r=>{if(r.error)return ko(new Error("Connexion Google refusée : "+r.error));TOK=r.access_token;TOKEXP=Date.now()+(r.expires_in||3600)*1000;ok(TOK);},error_callback:e=>ko(new Error("Connexion Google impossible : "+(e&&e.type||"erreur")))});
+  c.requestAccessToken({prompt:TOK?"":"consent"});});}
+async function gfetch(url,opt){const t=await gToken();opt=opt||{};opt.headers=Object.assign({Authorization:"Bearer "+t},opt.headers||{});const r=await fetch(url,opt);if(!r.ok){let m="";try{m=(await r.json()).error.message}catch(e){}throw new Error("Google "+r.status+" : "+m);}return r.json();}
+async function readSheet(range){const r=await gfetch("https://sheets.googleapis.com/v4/spreadsheets/"+SHEET_ID+"/values/"+encodeURIComponent(TAB+"!"+range));return r.values||[];}
+async function writeRow(row,vals){return gfetch("https://sheets.googleapis.com/v4/spreadsheets/"+SHEET_ID+"/values/"+encodeURIComponent(TAB+"!A"+row+":T"+row)+"?valueInputOption=USER_ENTERED",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({values:[vals]})});}
+async function driveUpload(title,blob){const t=await gToken(),bd="vsb"+Date.now(),meta=JSON.stringify({name:title,mimeType:"image/jpeg"});
+  const body=new Blob(["--"+bd+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"+meta+"\r\n--"+bd+"\r\nContent-Type: image/jpeg\r\n\r\n",blob,"\r\n--"+bd+"--"]);
+  const r=await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink",{method:"POST",headers:{Authorization:"Bearer "+t,"Content-Type":"multipart/related; boundary="+bd},body});
+  if(!r.ok)throw new Error("Drive "+r.status);return r.json();}
+
+/* ---------- images ---------- */
+function loadImg(f){return new Promise((ok,ko)=>{const u=URL.createObjectURL(f),i=new Image();i.onload=()=>{URL.revokeObjectURL(u);ok(i)};i.onerror=ko;i.src=u;});}
+async function shrink(f,max,q){const i=await loadImg(f),s=Math.min(1,max/Math.max(i.width,i.height)),c=document.createElement("canvas");c.width=Math.round(i.width*s);c.height=Math.round(i.height*s);c.getContext("2d").drawImage(i,0,0,c.width,c.height);return new Promise(r=>c.toBlob(r,"image/jpeg",q));}
+function b64(blob){return new Promise((ok,ko)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(",")[1]);r.onerror=ko;r.readAsDataURL(blob);});}
+
+/* ---------- identification (Claude vision) ---------- */
+const PROMPT=f=>`Tu es expert en disques ${f==="CD"?"CD":"vinyles"} de musique électronique. La photo montre l'étiquette (macaron) d'un disque. Lis uniquement ce qui est visible : artiste, titre, label, numéro de catalogue, faces et mixes avec durées, code-barres, année (©/℗), pays, mentions (promo, white label, test pressing…).
+Réponds par un JSON strict, sans texte autour :
+{"candidates":[{"artist":"","title":"","label":"","catno":"","country":"","year":"","format":"","side_visible":"","tracks":[{"pos":"A1","title":"","duration":""}],"barcode":"","confidence":"strong|likely|uncertain","how_to_tell":["indice court pour distinguer ce pressage d'un autre"],"notes":""}]}
+Règles : 1 à 3 candidats (pressages plausibles différents, le plus probable en premier). N'invente aucun numéro de catalogue absent de l'étiquette (laisse "" si illisible). Ne donne AUCUN prix ni lien. confidence=strong seulement si artiste, titre et réf. sont lisibles. Réponds en français pour how_to_tell et notes.`;
+async function identify(){
+  S.view="identify";S.step=1;S.err="";S.cands=[];render();
+  try{
+    const key=LS("vs_akey");if(!key)throw new Error("Renseigne ta clé API Anthropic dans Réglages.");
+    const blob=await shrink(S.file,1400,0.85),data=await b64(blob);
+    S.step=2;render();
+    const r=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"content-type":"application/json","x-api-key":key,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},
+      body:JSON.stringify({model:LS("vs_model")||"claude-sonnet-5-5",max_tokens:1500,messages:[{role:"user",content:[{type:"image",source:{type:"base64",media_type:"image/jpeg",data}},{type:"text",text:PROMPT(S.fmt)}]}]})});
+    if(!r.ok){let m="";try{m=(await r.json()).error.message}catch(e){}throw new Error("API Anthropic "+r.status+" : "+m);}
+    const j=await r.json(),txt=(j.content||[]).map(x=>x.text||"").join(""),m=txt.match(/\{[\s\S]*\}/);
+    if(!m)throw new Error("Réponse illisible.");
+    S.step=3;render();
+    S.cands=((JSON.parse(m[0]).candidates)||[]).filter(c=>c&&(c.artist||c.title));
+    S.view="results";render();
+  }catch(e){S.err=(e&&e.message)||String(e);S.view="scan";render();}
+}
+
+/* ---------- fiche ---------- */
+function newRec(c){
+  c=c||{};
+  const tr=(c.tracks||[]).map(t=>[t.pos,t.title].filter(Boolean).join(" ")+(t.duration?" ("+t.duration+")":"")).join(", ");
+  return {artist:c.artist||"",title:c.title||"",label:c.label||"",catno:c.catno||"",country:c.country||"",year:c.year||"",format:c.format||(S.fmt==="CD"?"CD":'12"'),mixes:tr,barcode:c.barcode||"",conf:c.confidence||"manual",notes:[c.notes,(c.how_to_tell||[]).join(" ; ")].filter(Boolean).join(" | "),
+    sources:SOURCES.map(s=>({n:s[0],url:"",st:""})),ident:"À vérifier",cur:"EUR",med:"",min:"",max:"",last:"",ask:"",remP:"",discogs:"",pressing:""};
+}
+const q=r=>encodeURIComponent((r.artist+" "+r.title).trim());
+function toEur(v,cur){const n=parseFloat(String(v).replace(",","."));if(!isFinite(n))return null;return cur==="USD"?n*S.rates.usd:cur==="GBP"?n*S.rates.gbp:n;}
+const r2=n=>n==null?"":Math.round(n*100)/100;
+
+function buildRow(r,n,photoUrl){
+  const ok=r.sources.filter(s=>s.st&&s.st!=="absent"||s.url);
+  const by=st=>r.sources.filter(s=>s.st===st).map(s=>s.n).join(", ");
+  const audio=r.sources.filter(s=>s.url||s.st).map(s=>s.n+" : "+(STATES.find(x=>x[0]===s.st)||[0,"?"])[1]+(s.url?" — "+s.url:"")).join("\n")||"Non vérifié";
+  const parts=[];if(by("complet"))parts.push("Complet : "+by("complet"));if(by("extrait"))parts.push("Extrait : "+by("extrait"));if(by("absent"))parts.push("Absent : "+by("absent"));
+  const med=toEur(r.med,r.cur),mn=toEur(r.min,r.cur),mx=toEur(r.max,r.cur),ask=toEur(r.ask,r.cur);
+  const rem=[r.remP,r.cur!=="EUR"&&(r.med||r.min||r.max)?"Converti depuis "+r.cur+" (~"+(r.cur==="USD"?S.rates.usd:S.rates.gbp)+" €)":"",ask!=null?"Prix demandé boutique : "+r2(ask)+" € (pas une vente)":"",med==null?"Pas de stats Discogs saisies pour ce pressage":""].filter(Boolean).join(". ");
+  const done=med!=null&&ok.length>0&&r.ident!=="À vérifier";
+  return [n,r.artist,r.title,[r.label,r.catno].filter(Boolean).join(" – ")+" ("+[r.country,r.year,r.format].filter(Boolean).join(", ")+")",r.mixes,audio,parts.join(" ; ")||"Non vérifié",r.ident,r2(med),r2(mn),r2(mx),r.last,rem,photoUrl,r.discogs,r.pressing,done?"Complet":"À enrichir",new Date().toISOString().slice(0,10),r.conf,r.barcode];
+}
+async function save(){
+  const r=S.rec;S.view="saving";S.saveMsg="Numérotation…";S.err="";render();
+  try{
+    const col=await readSheet("A:A");
+    const nums=col.slice(1).map(x=>parseInt(x[0],10)).filter(Number.isFinite);
+    const n=(nums.length?Math.max(...nums):0)+1,row=col.length+1;
+    S.saveMsg="Envoi de la photo sur Drive…";render();
+    const blob=await shrink(S.file,1800,0.85);
+    const title=("Macaron "+n+" - "+r.artist+" - "+r.title+".jpg").replace(/[\/\\:*?"<>|]/g,"");
+    const up=await driveUpload(title,blob);
+    const url=(up&&up.webViewLink)||"";
+    S.saveMsg="Écriture dans Google Sheets…";render();
+    await writeRow(row,buildRow(r,n,url));
+    S.saved={n,row,url,todo:buildRow(r,n,url)[16]};S.coll=null;S.view="done";render();
+  }catch(e){S.err=(e&&e.message)||String(e);S.view="detail";render();}
+}
+
+/* ---------- vues ---------- */
+function head(title,left,right){return h("header",null,left||h("span",{style:"width:44px"}),h("h1",{text:title}),right||h("span",{style:"min-width:44px"}));}
+function back(fn){return h("button",{class:"iconbtn",onclick:fn,"aria-label":"Retour",text:"‹"});}
+function pickFile(capture){const i=h("input",{type:"file",accept:"image/*",style:"display:none"});if(capture)i.setAttribute("capture","environment");i.addEventListener("change",()=>{const f=i.files&&i.files[0];if(f){S.file=f;if(S.preview)URL.revokeObjectURL(S.preview);S.preview=URL.createObjectURL(f);identify();}});document.body.append(i);i.click();setTimeout(()=>i.remove(),60000);}
+
+function vScan(){
+  const vf=h("div",{class:"vf"},S.preview?h("img",{src:S.preview,alt:"Dernière photo"}):h("div",{class:"ph",text:"Prends en photo le macaron (étiquette) du disque"}),
+    h("div",{class:"hint"},"Vise le n° de catalogue, l'étiquette ou le code-barres",h("small",{text:"Lumière uniforme, texte net"})));
+  const sh=h("button",{class:"shutter","aria-label":"Prendre une photo",onclick:()=>pickFile(true)});sh.innerHTML=CAM;
+  return [head("Smart Scan",null,h("button",{class:"pill",onclick:()=>{S.fmt=S.fmt==="Vinyl"?"CD":"Vinyl";render();},text:"⇄ "+S.fmt})),
+    h("main",null,S.err?h("div",{class:"err",text:S.err}):null,vf,sh,h("button",{class:"btn sec",onclick:()=>pickFile(false),text:"Choisir une photo de la galerie"}),
+      h("button",{class:"btn sec",onclick:()=>{S.file=null;S.rec=newRec();S.view="detail";render();},text:"Saisir un disque à la main"}),
+      h("p",{class:"note",text:"L'identification lit l'étiquette. Audio et prix se complètent à l'étape suivante, puis tout est enregistré dans ton Google Sheet."}))];
+}
+function vIdentify(){
+  const st=(i,t,d)=>h("div",{class:"step"},h("div",{class:"dot "+(S.step>i?"done":S.step===i?"on":"")}),h("div",null,h("b",{text:t}),h("span",{text:d})));
+  return [head("Identification",back(()=>{S.view="scan";render();}),h("button",{class:"right",onclick:()=>{S.view="scan";render();},text:"Annuler"})),
+    h("main",null,h("div",{class:"banner"},"✦ Analyse de l'étiquette"),
+      S.preview?h("img",{src:S.preview,class:"thumb",style:"width:100%;height:120px"}):null,
+      st(1,"Lecture de l'étiquette","Artiste, titre, réf., mixes…"),st(2,"Comparaison avec les pressages connus","Analyse par Claude"),st(3,"Classement des correspondances","Pressages les plus probables"),
+      h("div",{class:"bar"},h("i")),h("div",{class:"cap",text:"Cela prend en général quelques secondes."}))];
+}
+const CL={strong:["Fort","b-strong"],likely:["Probable","b-likely"],uncertain:["Incertain","b-uncertain"]};
+function vResults(){
+  const n=S.cands.length;
+  const cards=S.cands.map((c,i)=>{const cl=CL[c.confidence]||CL.uncertain;
+    const pick=()=>{S.rec=newRec(c);S.view="detail";render();};
+    const pb=h("button",{class:"pick",onclick:e=>{e.stopPropagation();pick();},"aria-label":"Choisir",text:i===0?"✓":"+"});
+    return h("div",{class:"card"+(i===0?" top":""),onclick:pick},
+      h("div",{class:"mrow"},S.preview?h("img",{class:"thumb",src:S.preview,alt:""}):null,
+        h("div",null,h("div",{class:"mt",text:(c.artist||"?")+" – "+(c.title||"?")}),
+          h("div",{class:"mm",text:[c.year,c.label,c.catno,c.country].filter(Boolean).join(" · ")}),
+          h("div",{class:"mm",text:[c.format,c.side_visible?"Face "+c.side_visible:"",c.barcode].filter(Boolean).join(" · ")}),
+          h("div",{class:"row",style:"margin-top:6px"},h("span",{class:"badge "+cl[1],text:cl[0]}),i===0?h("span",{class:"tag",text:"Meilleur match"}):null)),pb),
+      (c.how_to_tell&&c.how_to_tell.length)||c.notes?h("div",{class:"how"},"Comment distinguer",h("ul",{style:"margin:4px 0 0;padding-left:18px"},(c.how_to_tell||[]).map(t=>h("li",{text:t})),c.notes?h("li",{text:c.notes}):null)):null);});
+  return [head("Résultats",back(()=>{S.view="scan";render();})),
+    h("main",null,h("div",{class:"banner"},"♪ "+(n?n+(n>1?" correspondances":" correspondance"):"Aucune correspondance"),h("span",{class:"tag sp",text:S.fmt})),
+      cards,
+      h("button",{class:"btn sec",onclick:()=>{S.rec=newRec();S.view="detail";render();},text:"Aucun ne correspond : saisir à la main"}),
+      h("div",{class:"bottom"},h("button",{class:"btn",onclick:()=>{S.view="scan";render();},text:"📷 Scan suivant"})))];
+}
+function field(label,key,opts){opts=opts||{};const r=S.rec;
+  const el=opts.area?h("textarea",{}):h("input",{type:opts.type||"text",inputmode:opts.mode,placeholder:opts.ph||""});el.value=r[key]||"";el.addEventListener("input",()=>{r[key]=el.value;if(opts.after)opts.after();});
+  return h("div",null,h("label",{class:"f",text:label}),el);}
+function vDetail(){
+  const r=S.rec,prev=h("div",{class:"eur"});
+  const upd=()=>{const a=[["Médiane",r.med],["Min",r.min],["Max",r.max]].map(x=>{const v=toEur(x[1],r.cur);return v==null?null:x[0]+" "+r2(v).toFixed(2)+" €";}).filter(Boolean);prev.textContent=a.length?"→ "+a.join(" · "):"";};
+  const curSel=h("select",{});[["EUR","€ euros"],["USD","$ dollars"],["GBP","£ livres"]].forEach(o=>curSel.append(h("option",{value:o[0],text:o[1]})));curSel.value=r.cur;curSel.addEventListener("change",()=>{r.cur=curSel.value;upd();});
+  const idSel=h("select",{});["À vérifier","Oui","Probable","Non"].forEach(o=>idSel.append(h("option",{value:o,text:o})));idSel.value=r.ident;idSel.addEventListener("change",()=>{r.ident=idSel.value;});
+  const rate=(k,l)=>{const i=h("input",{type:"number",step:"0.01",inputmode:"decimal"});i.value=S.rates[k];i.addEventListener("input",()=>{const v=parseFloat(i.value);if(v>0){S.rates[k]=v;try{localStorage.setItem("vs_rates",JSON.stringify(S.rates))}catch(e){}upd();}});return h("div",null,h("label",{class:"f",text:l}),i);};
+  const srcRows=r.sources.map((s,i)=>{const u=h("input",{type:"url",placeholder:"lien trouvé (https://…)"});u.value=s.url;u.addEventListener("input",()=>{s.url=u.value.trim();});
+    const st=h("select",{});STATES.forEach(o=>st.append(h("option",{value:o[0],text:o[1]})));st.value=s.st;st.addEventListener("change",()=>{s.st=st.value;});
+    return h("div",{class:"src"},link(SOURCES[i][1](q(r)),SOURCES[i][0]+" ↗"),u,st);});
+  const pre=h("div",{class:"note",text:""});
+  const main=h("main",null,
+    S.err?h("div",{class:"err",text:S.err}):null,
+    S.preview?h("img",{src:S.preview,alt:"",style:"width:100%;max-height:200px;object-fit:cover;border-radius:12px"}):null,
+    h("h2",{text:"Identification"}),
+    h("div",{class:"g2"},field("Artiste","artist"),field("Titre","title")),
+    h("div",{class:"g2"},field("Label","label"),field("N° de catalogue","catno")),
+    h("div",{class:"g3"},field("Pays","country"),field("Année","year"),field("Format","format")),
+    field("Mixes / faces (avec durées)","mixes",{area:true}),
+    field("Code-barres / matrice","barcode"),
+    h("h2",{text:"Audio (toutes sources)"}),
+    h("div",{class:"note",text:"Touche une source pour la chercher, colle le lien trouvé et indique si c'est complet ou un extrait. Les liens sont des recherches, rien n'est vérifié automatiquement."}),
+    srcRows,
+    h("div",null,h("label",{class:"f",text:"Mix identique à celui du disque ?"}),idSel),
+    h("h2",{text:"Prix (30 dernières ventes Discogs)"}),
+    h("div",{class:"note"},link("https://www.discogs.com/search/?type=release&q="+encodeURIComponent((r.catno+" "+r.artist+" "+r.title).trim()),"Ouvrir la fiche Discogs ↗")," puis recopie Statistiques : médiane, bas, haut, dernière vente."),
+    h("div",null,h("label",{class:"f",text:"Devise de la fiche"}),curSel),
+    h("div",{class:"g3"},field("Médiane","med",{type:"number",mode:"decimal",after:upd}),field("Min","min",{type:"number",mode:"decimal",after:upd}),field("Max","max",{type:"number",mode:"decimal",after:upd})),
+    h("div",{class:"g2"},field("Dernière vente","last",{ph:"ex. 7 sept 2026"}),field("Prix demandé boutique","ask",{type:"number",mode:"decimal",after:upd})),
+    prev,
+    h("div",{class:"g2"},rate("usd","Taux $ → €"),rate("gbp","Taux £ → €")),
+    field("Remarques prix","remP",{area:true}),
+    h("h2",{text:"Pressage"}),
+    field("Page Discogs (URL)","discogs",{type:"url",ph:"https://www.discogs.com/release/…"}),
+    field("Remarques sur le pressage","pressing",{area:true}),
+    h("p",{class:"note",text:"Identification : "+(CL[r.conf]?CL[r.conf][0]:"saisie manuelle")+(r.notes?" — "+r.notes:"")}));
+  upd();
+  return [head("Fiche disque",back(()=>{S.view=S.cands.length?"results":"scan";render();})),main,
+    h("div",{class:"bottom",style:"margin:0;padding-left:16px;padding-right:16px"},h("button",{class:"btn",onclick:()=>{if(!r.artist.trim()||!r.title.trim()){S.err="Artiste et titre sont requis.";render();return;}save();},text:"Enregistrer dans Google Sheets"}))];
+}
+function vSaving(){return [head("Enregistrement"),h("main",null,h("div",{class:"banner"},"✦ "+S.saveMsg),h("div",{class:"bar"},h("i")))];}
+function vDone(){const d=S.saved;return [head("Enregistré"),h("main",null,
+  h("div",{class:"okbox"},"Disque n° "+d.n+" ajouté en ligne "+d.row+" du tableau.",h("br"),"Statut : "+d.todo+(d.todo==="À enrichir"?" (audio ou prix à compléter)":"")),
+  d.url?h("div",null,"Photo : ",link(d.url,"voir sur Drive ↗")):null,h("div",null,link(SHEET_URL,"Ouvrir le Google Sheet ↗")),
+  h("button",{class:"btn",onclick:()=>{S.view="scan";S.rec=null;S.saved=null;S.cands=[];render();},text:"📷 Scan suivant"}))];}
+
+/* ---------- collection ---------- */
+const num=v=>{const n=parseFloat(String(v==null?"":v).replace(/[^\d,.\-]/g,"").replace(",","."));return isFinite(n)?n:null;};
+async function loadColl(){S.collErr="";S.coll=null;render();try{S.coll=await readSheet("A2:T");}catch(e){S.collErr=(e&&e.message)||String(e);}render();}
+function vColl(){
+  if(S.coll===null&&!S.collErr){loadColl();return [head("Collection"),h("main",null,h("div",{class:"banner"},"✦ Lecture du Google Sheet…"),h("div",{class:"bar"},h("i")))];}
+  if(S.collErr)return [head("Collection"),h("main",null,h("div",{class:"err",text:S.collErr}),h("button",{class:"btn sec",onclick:loadColl,text:"Réessayer"}))];
+  const rows=S.coll.filter(r=>r&&r.length);
+  const P=rows.map(r=>[num(r[8]),num(r[9]),num(r[10])]).filter(x=>x[0]!=null);
+  const sum=i=>P.reduce((a,x)=>a+(x[i]||0),0);
+  const fmt=n=>Math.round(n).toLocaleString("fr-FR")+" €";
+  const todo=rows.filter(r=>r[16]==="À enrichir").length;
+  const qq=S.q.trim().toLowerCase();
+  const list=rows.filter(r=>(!S.todo||r[16]==="À enrichir")&&(!qq||(r.slice(1,4).join(" ")).toLowerCase().includes(qq))).reverse();
+  const items=list.slice(0,80).map(r=>{const o=S.open===r[0];
+    return h("div",{class:"ci",onclick:()=>{S.open=o?null:r[0];render();}},
+      h("div",{class:"t",text:"#"+r[0]+" "+(r[1]||"")+" – "+(r[2]||"")}),h("div",{class:"s",text:r[3]||""}),
+      h("div",{class:"p"},num(r[8])!=null?"Médiane "+r[8]+(String(r[8]).includes("€")?"":" €")+(r[9]!==""&&r[9]!=null?" ("+r[9]+(String(r[9]).includes("€")?"":" €")+" – "+r[10]+(String(r[10]).includes("€")?"":" €")+")":"")+(r[11]?" · "+r[11]:""):h("span",{class:"todo",text:"Prix à trouver"}),r[16]==="À enrichir"?h("span",{class:"todo",text:"  · À enrichir"}):null),
+      o?h("div",null,h("pre",{text:"Mixes : "+(r[4]||"")+"\nAudio : "+(r[5]||"")+"\nComplet/extrait : "+(r[6]||"")+"\nMix identique : "+(r[7]||"")+"\nPrix : "+(r[12]||"")+"\nPressage : "+(r[15]||"")}),
+        h("div",{style:"margin-top:6px"},/^https:\/\//.test(r[13]||"")?link(r[13],"Photo ↗"):null," ",/^https:\/\//.test(r[14]||"")?link(r[14],"Discogs ↗"):null)):null);});
+  const search=h("input",{type:"search",placeholder:"Rechercher artiste, titre, label…"});search.value=S.q;search.addEventListener("input",()=>{S.q=search.value;const p=search.selectionStart;render();const n=document.querySelector("input[type=search]");if(n){n.focus();n.setSelectionRange(p,p);}});
+  return [head("Collection",null,h("button",{class:"right",onclick:loadColl,text:"↻"})),h("main",null,
+    h("div",{class:"stats"},h("div",{class:"stat"},h("b",{text:rows.length}),h("span",{text:"disques"})),h("div",{class:"stat"},h("b",{text:P.length}),h("span",{text:"avec prix"})),
+      h("div",{class:"stat"},h("b",{text:fmt(sum(0))}),h("span",{text:"total médiane"})),h("div",{class:"stat"},h("b",{text:P.length?(sum(0)/P.length).toFixed(2)+" €":"—"}),h("span",{text:"médiane moyenne / disque"})),
+      h("div",{class:"stat"},h("b",{text:fmt(sum(1))}),h("span",{text:"total prix bas"})),h("div",{class:"stat"},h("b",{text:fmt(sum(2))}),h("span",{text:"total prix haut"}))),
+    h("p",{class:"note",text:"Totaux sur les "+P.length+" disques chiffrés ; les autres ne sont pas comptés, donc la valeur réelle est plus haute."}),
+    search,h("button",{class:"btn sec",onclick:()=>{S.todo=!S.todo;render();},text:S.todo?"Voir tout":"Voir les "+todo+" à enrichir"}),items,
+    h("div",null,link(SHEET_URL,"Ouvrir le Google Sheet ↗")))];
+}
+
+function vSet(){
+  const f=(l,k,ph,type)=>{const i=h("input",{type:type||"text",placeholder:ph});i.value=LS(k);i.addEventListener("input",()=>LS(k,i.value.trim()));return h("div",null,h("label",{class:"f",text:l}),i);};
+  return [head("Réglages"),h("main",null,f("ID client Google (OAuth, type Web)","vs_gclient","xxxx.apps.googleusercontent.com"),f("Clé API Anthropic","vs_akey","sk-ant-…","password"),f("Modèle (optionnel)","vs_model","claude-sonnet-5-5"),
+   h("p",{class:"note",text:"Ces valeurs restent uniquement sur ce téléphone. Voir le guide LISEZMOI pour les créer."}))];}
+function render(){
+  const app=$("#app");app.replaceChildren();
+  let parts;
+  if(S.tab==="set")parts=vSet();
+  else if(S.tab==="coll")parts=vColl();
+  else parts=({scan:vScan,identify:vIdentify,results:vResults,detail:vDetail,saving:vSaving,done:vDone})[S.view]();
+  app.append(...parts.filter(Boolean));
+  const nb=(t,ic,l)=>h("button",{class:S.tab===t?"on":"",onclick:()=>{S.tab=t;render();}},h("b",{text:ic}),l);
+  app.append(h("nav",null,nb("scan","◉","Scan"),nb("coll","☰","Collection"),nb("set","⚙","Réglages")));
+  window.scrollTo(0,0);
+}
+render();
+if("serviceWorker"in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+</script>
+</body>
+</html>
