@@ -146,7 +146,8 @@ async function identify(){
     const j=await r.json(),txt=((((j.candidates||[])[0]||{}).content||{}).parts||[]).map(x=>x.text||"").join(""),m=txt.match(/\{[\s\S]*\}/);
     if(!m)throw new Error("Réponse illisible.");
     S.step=3;render();
-    S.cands=((JSON.parse(m[0]).candidates)||[]).filter(c=>c&&(c.artist||c.title));
+    const arr=v=>Array.isArray(v)?v:(v==null||v===""?[]:[v]);
+    S.cands=arr(JSON.parse(m[0]).candidates).filter(c=>c&&(c.artist||c.title)).map(c=>({...c,how_to_tell:arr(c.how_to_tell).map(String),tracks:arr(c.tracks).map(t=>typeof t==="object"&&t?t:{title:String(t)})}));
     S.view="results";render();
   }catch(e){S.err=(e&&e.message)||String(e);S.view="scan";render();}
 }
