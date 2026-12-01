@@ -98,7 +98,7 @@ const SOURCES=[
  ["Discogs",q=>"https://www.discogs.com/search/?type=release&q="+q]
 ];
 const STATES=[["","—"],["complet","Complet"],["extrait","Extrait"],["absent","Absent"]];
-const S={tab:"scan",view:"scan",fmt:"Vinyl",file:null,preview:null,step:0,cands:[],err:"",rec:null,saveMsg:"",saved:null,coll:null,collErr:"",q:"",todo:false,open:null,rates:{usd:0.87,gbp:1.15}};
+const S={tab:"scan",view:"scan",fmt:"Vinyl",file:null,preview:null,step:0,cands:[],err:"",rec:null,saveMsg:"",saved:null,coll:null,collErr:"",q:"",todo:false,open:null,dups:[],dupOk:false,rates:{usd:0.87,gbp:1.15}};
 try{const r=JSON.parse(localStorage.getItem("vs_rates")||"null");if(r&&r.usd&&r.gbp)S.rates=r;}catch(e){}
 
 function h(tag,a,...kids){const e=document.createElement(tag);for(const k in(a||{})){const v=a[k];if(v==null||v===false)continue;if(k==="class")e.className=v;else if(k==="text")e.textContent=v;else if(k.slice(0,2)==="on")e.addEventListener(k.slice(2),v);else e.setAttribute(k,v===true?"":v);}for(const c of kids.flat()){if(c==null||c===false)continue;e.append(c&&c.nodeType?c:document.createTextNode(String(c)));}return e;}
@@ -134,7 +134,7 @@ Réponds par un JSON strict, sans texte autour :
 {"candidates":[{"artist":"","title":"","label":"","catno":"","country":"","year":"","format":"","side_visible":"","tracks":[{"pos":"A1","title":"","duration":""}],"barcode":"","confidence":"strong|likely|uncertain","how_to_tell":["indice court pour distinguer ce pressage d'un autre"],"notes":""}]}
 Règles : 1 à 3 candidats (pressages plausibles différents, le plus probable en premier). N'invente aucun numéro de catalogue absent de l'étiquette (laisse "" si illisible). Ne donne AUCUN prix ni lien. confidence=strong seulement si artiste, titre et réf. sont lisibles. Réponds en français pour how_to_tell et notes.`;
 async function identify(){
-  S.view="identify";S.step=1;S.err="";S.cands=[];render();
+  S.view="identify";S.step=1;S.err="";S.cands=[];S.dupOk=false;S.dups=[];render();
   try{
     const key=LS("vs_gkey");if(!key)throw new Error("Renseigne ta clé Gemini dans Réglages.");
     const blob=await shrink(S.file,1400,0.85),data=await b64(blob);
@@ -173,9 +173,32 @@ function buildRow(r,n,photoUrl){
   const done=med!=null&&ok.length>0&&r.ident!=="À vérifier";
   return [n,r.artist,r.title,[r.label,r.catno].filter(Boolean).join(" – ")+" ("+[r.country,r.year,r.format].filter(Boolean).join(", ")+")",r.mixes,audio,parts.join(" ; ")||"Non vérifié",r.ident,r2(med),r2(mn),r2(mx),r.last,rem,photoUrl,r.discogs,r.pressing,done?"Complet":"À enrichir",new Date().toISOString().slice(0,10),r.conf,r.barcode];
 }
+/* ---------- détection de doublons ---------- */
+const nz=s=>String(s||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase().replace(/&/g," and ").replace(/\b(feat|ft|featuring|vs|pres)\b\.?/g," ").replace(/[^a-z0-9]+/g,"");
+const hit=(a,b)=>a.length>=3&&b.length>=3&&(a===b||a.includes(b)||b.includes(a));
+function findDups(r,rows){
+  const art=nz(r.artist),tit=nz(r.title),cat=nz(r.catno),bar=String(r.barcode||"").replace(/\D/g,"");
+  const out=[];
+  rows.forEach((row,i)=>{
+    const c=k=>row[k]||"";
+    if(!c(1)&&!c(2))return;
+    const why=[];
+    if(bar.length>=8&&[3,15,19].some(k=>String(c(k)).replace(/\s+/g,"").includes(bar)))why.push("même code-barres");
+    if(cat.length>=4&&[3,15].some(k=>nz(c(k)).includes(cat)))why.push("même n° de catalogue ("+r.catno+")");
+    if(hit(art,nz(c(1)))&&hit(tit,nz(c(2))))why.push("même artiste et même titre");
+    if(why.length)out.push({n:c(0),row:i+2,artist:c(1),title:c(2),ref:c(3),why,strong:why.some(w=>w!=="même artiste et même titre")});
+  });
+  return out.sort((a,b)=>b.strong-a.strong);
+}
 async function save(){
-  const r=S.rec;S.view="saving";S.saveMsg="Numérotation…";S.err="";render();
+  const r=S.rec;S.view="saving";S.saveMsg=S.dupOk?"Numérotation…":"Recherche de doublons…";S.err="";render();
   try{
+    if(!S.dupOk){
+      const all=await readSheet("A2:T");
+      const d=findDups(r,all);
+      if(d.length){S.dups=d;S.view="dup";render();return;}
+    }
+    S.saveMsg="Numérotation…";render();
     const col=await readSheet("A:A");
     const nums=col.slice(1).map(x=>parseInt(x[0],10)).filter(Number.isFinite);
     const n=(nums.length?Math.max(...nums):0)+1,row=col.length+1;
@@ -186,8 +209,24 @@ async function save(){
     const url=(up&&up.webViewLink)||"";
     S.saveMsg="Écriture dans Google Sheets…";render();
     await writeRow(row,buildRow(r,n,url));
-    S.saved={n,row,url,todo:buildRow(r,n,url)[16]};S.coll=null;S.view="done";render();
+    S.saved={n,row,url,todo:buildRow(r,n,url)[16]};S.coll=null;S.dupOk=false;S.dups=[];S.view="done";render();
   }catch(e){S.err=(e&&e.message)||String(e);S.view="detail";render();}
+}
+function vDup(){
+  const d=S.dups,r=S.rec,strong=d.some(x=>x.strong);
+  return [head("Doublon ?",back(()=>{S.dups=[];S.view="detail";render();})),h("main",null,
+    h("div",{class:"err",text:(strong?"Ce disque semble déjà être dans ta collection.":"Un disque très ressemblant existe déjà.")+" Rien n'a été enregistré."}),
+    h("h2",{text:"Nouveau : "+r.artist+" – "+r.title}),
+    ...d.map(x=>h("div",{class:"okbox",style:"margin:8px 0"},
+      h("b",{text:"n° "+x.n+" (ligne "+x.row+")"}),h("br"),
+      x.artist+" – "+x.title,h("br"),
+      x.ref?h("span",{class:"note",text:x.ref}):null,x.ref?h("br"):null,
+      h("span",{class:"note",text:"Raison : "+x.why.join(", ")}))),
+    h("p",{class:"note",text:"Même titre mais autre pressage (autre label ou n° de catalogue) ? Dans ce cas ce n'est pas un doublon : tu peux l'enregistrer quand même."}),
+    h("div",null,link(SHEET_URL,"Ouvrir le Google Sheet ↗")),
+    h("div",{class:"bottom",style:"margin:12px 0 0"},
+      h("button",{class:"btn sec",onclick:()=>{S.dups=[];S.dupOk=false;S.file=null;S.cands=[];S.rec=null;S.view="scan";render();},text:"Annuler (c'est un doublon)"}),
+      h("button",{class:"btn",onclick:()=>{S.dupOk=true;save();},text:"Enregistrer quand même (autre pressage)"})))];
 }
 
 /* ---------- vues ---------- */
@@ -317,7 +356,7 @@ function render(){
   let parts;
   if(S.tab==="set")parts=vSet();
   else if(S.tab==="coll")parts=vColl();
-  else parts=({scan:vScan,identify:vIdentify,results:vResults,detail:vDetail,saving:vSaving,done:vDone})[S.view]();
+  else parts=({scan:vScan,identify:vIdentify,results:vResults,detail:vDetail,saving:vSaving,dup:vDup,done:vDone})[S.view]();
   app.append(...parts.filter(Boolean));
   const nb=(t,ic,l)=>h("button",{class:S.tab===t?"on":"",onclick:()=>{S.tab=t;render();}},h("b",{text:ic}),l);
   app.append(h("nav",null,nb("scan","◉","Scan"),nb("coll","☰","Collection"),nb("set","⚙","Réglages")));
