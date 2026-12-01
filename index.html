@@ -82,8 +82,12 @@ nav button.on{color:var(--gold)}nav b{display:block;font-size:20px;font-weight:4
 <script>
 "use strict";
 const $=s=>document.querySelector(s);
-const SHEET_ID="1d4E9Hf6KEf1p3HQSHj-4LYh8JYp2cfA8tkesflRr4Sw", TAB="Disques";
-const SHEET_URL="https://docs.google.com/spreadsheets/d/"+SHEET_ID+"/edit";
+/* Chaque utilisateur a son propre Google Sheet, créé dans SON Drive à la première utilisation. */
+const TAB="Disques", SHEET_NAME="Ma collection de vinyles (Vinyl Smart Scan)";
+const DEFAULT_GCLIENT=""; /* ID client Google de l'app (public) : à renseigner pour que les utilisateurs n'aient rien à configurer */
+let SHEET_ID=(()=>{try{return localStorage.getItem("vs_sheet")||""}catch(e){return ""}})();
+const sheetUrl=()=>SHEET_ID?"https://docs.google.com/spreadsheets/d/"+SHEET_ID+"/edit":"https://drive.google.com/drive/my-drive";
+const SHEET_HEAD=["N°","Artiste","Titre","Label / Réf.","Mixes / faces","Audio (sources et liens)","Complet ou extrait","Mix identique au disque ?","Médiane Discogs (€)","Min (€)","Max (€)","Dernière vente","Remarques prix","Photo du macaron (lien Drive)","Page Discogs","Pressing Discogs","Statut","Date d'ajout","Confiance identification","Code-barres"];
 const SRV_SHEETS="Google Sheets", SRV_DRIVE="Google Drive";
 const SOURCES=[
  ["YouTube",q=>"https://www.youtube.com/results?search_query="+q],
@@ -111,13 +115,36 @@ const LS=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k)||"";localSt
 let TOK=null,TOKEXP=0;
 function gToken(){return new Promise((ok,ko)=>{
   if(TOK&&Date.now()<TOKEXP-60000)return ok(TOK);
-  const cid=LS("vs_gclient");if(!cid)return ko(new Error("Renseigne l'ID client Google dans Réglages."));
+  const cid=LS("vs_gclient")||DEFAULT_GCLIENT;if(!cid)return ko(new Error("Renseigne l'ID client Google dans Réglages (Avancé)."));
   if(!window.google||!google.accounts)return ko(new Error("Service Google non chargé (connexion internet ?)."));
-  const c=google.accounts.oauth2.initTokenClient({client_id:cid,scope:"https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file",callback:r=>{if(r.error)return ko(new Error("Connexion Google refusée : "+r.error));TOK=r.access_token;TOKEXP=Date.now()+(r.expires_in||3600)*1000;ok(TOK);},error_callback:e=>ko(new Error("Connexion Google impossible : "+(e&&e.type||"erreur")))});
+  const c=google.accounts.oauth2.initTokenClient({client_id:cid,scope:"https://www.googleapis.com/auth/drive.file",callback:r=>{if(r.error)return ko(new Error("Connexion Google refusée : "+r.error));TOK=r.access_token;TOKEXP=Date.now()+(r.expires_in||3600)*1000;ok(TOK);},error_callback:e=>ko(new Error("Connexion Google impossible : "+(e&&e.type||"erreur")))});
   c.requestAccessToken({prompt:TOK?"":"consent"});});}
 async function gfetch(url,opt){const t=await gToken();opt=opt||{};opt.headers=Object.assign({Authorization:"Bearer "+t},opt.headers||{});const r=await fetch(url,opt);if(!r.ok){let m="";try{m=(await r.json()).error.message}catch(e){}throw new Error("Google "+r.status+" : "+m);}return r.json();}
-async function readSheet(range){const r=await gfetch("https://sheets.googleapis.com/v4/spreadsheets/"+SHEET_ID+"/values/"+encodeURIComponent(TAB+"!"+range));return r.values||[];}
-async function writeRow(row,vals){return gfetch("https://sheets.googleapis.com/v4/spreadsheets/"+SHEET_ID+"/values/"+encodeURIComponent(TAB+"!A"+row+":T"+row)+"?valueInputOption=USER_ENTERED",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({values:[vals]})});}
+let SHEETP=null;
+function ensureSheet(){
+  if(SHEETP)return SHEETP;
+  const SH="https://sheets.googleapis.com/v4/spreadsheets";
+  SHEETP=(async()=>{
+    if(SHEET_ID){
+      try{await gfetch(SH+"/"+SHEET_ID+"?fields=spreadsheetId");return SHEET_ID;}
+      catch(e){if(!/Google (404|403)/.test(e.message))throw e;SHEET_ID="";LS("vs_sheet","");}
+    }
+    /* autre appareil / données locales effacées : on retrouve le Sheet créé par l'app dans le Drive */
+    const q=encodeURIComponent("name='"+SHEET_NAME+"' and mimeType='application/vnd.google-apps.spreadsheet' and trashed=false");
+    const l=await gfetch("https://www.googleapis.com/drive/v3/files?q="+q+"&orderBy=createdTime&pageSize=5&fields=files(id)");
+    if(l.files&&l.files.length)SHEET_ID=l.files[0].id;
+    else{
+      const c=await gfetch(SH,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({properties:{title:SHEET_NAME},sheets:[{properties:{title:TAB,gridProperties:{frozenRowCount:1}}}]})});
+      SHEET_ID=c.spreadsheetId;
+      await gfetch(SH+"/"+SHEET_ID+"/values/"+encodeURIComponent(TAB+"!A1:T1")+"?valueInputOption=RAW",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({values:[SHEET_HEAD]})});
+    }
+    LS("vs_sheet",SHEET_ID);return SHEET_ID;
+  })();
+  SHEETP.catch(()=>{SHEETP=null;});
+  return SHEETP;
+}
+async function readSheet(range){await ensureSheet();const r=await gfetch("https://sheets.googleapis.com/v4/spreadsheets/"+SHEET_ID+"/values/"+encodeURIComponent(TAB+"!"+range));return r.values||[];}
+async function writeRow(row,vals){await ensureSheet();return gfetch("https://sheets.googleapis.com/v4/spreadsheets/"+SHEET_ID+"/values/"+encodeURIComponent(TAB+"!A"+row+":T"+row)+"?valueInputOption=USER_ENTERED",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({values:[vals]})});}
 async function driveUpload(title,blob){const t=await gToken(),bd="vsb"+Date.now(),meta=JSON.stringify({name:title,mimeType:"image/jpeg"});
   const body=new Blob(["--"+bd+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"+meta+"\r\n--"+bd+"\r\nContent-Type: image/jpeg\r\n\r\n",blob,"\r\n--"+bd+"--"]);
   const r=await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink",{method:"POST",headers:{Authorization:"Bearer "+t,"Content-Type":"multipart/related; boundary="+bd},body});
@@ -223,7 +250,7 @@ function vDup(){
       x.ref?h("span",{class:"note",text:x.ref}):null,x.ref?h("br"):null,
       h("span",{class:"note",text:"Raison : "+x.why.join(", ")}))),
     h("p",{class:"note",text:"Même titre mais autre pressage (autre label ou n° de catalogue) ? Dans ce cas ce n'est pas un doublon : tu peux l'enregistrer quand même."}),
-    h("div",null,link(SHEET_URL,"Ouvrir le Google Sheet ↗")),
+    h("div",null,link(sheetUrl(),"Ouvrir le Google Sheet ↗")),
     h("div",{class:"bottom",style:"margin:12px 0 0"},
       h("button",{class:"btn sec",onclick:()=>{S.dups=[];S.dupOk=false;S.file=null;S.cands=[];S.rec=null;S.view="scan";render();},text:"Annuler (c'est un doublon)"}),
       h("button",{class:"btn",onclick:()=>{S.dupOk=true;save();},text:"Enregistrer quand même (autre pressage)"})))];
@@ -315,7 +342,7 @@ function vDetail(){
 function vSaving(){return [head("Enregistrement"),h("main",null,h("div",{class:"banner"},"✦ "+S.saveMsg),h("div",{class:"bar"},h("i")))];}
 function vDone(){const d=S.saved;return [head("Enregistré"),h("main",null,
   h("div",{class:"okbox"},"Disque n° "+d.n+" ajouté en ligne "+d.row+" du tableau.",h("br"),"Statut : "+d.todo+(d.todo==="À enrichir"?" (audio ou prix à compléter)":"")),
-  d.url?h("div",null,"Photo : ",link(d.url,"voir sur Drive ↗")):null,h("div",null,link(SHEET_URL,"Ouvrir le Google Sheet ↗")),
+  d.url?h("div",null,"Photo : ",link(d.url,"voir sur Drive ↗")):null,h("div",null,link(sheetUrl(),"Ouvrir le Google Sheet ↗")),
   h("button",{class:"btn",onclick:()=>{S.view="scan";S.rec=null;S.saved=null;S.cands=[];render();},text:"📷 Scan suivant"}))];}
 
 /* ---------- collection ---------- */
@@ -344,13 +371,21 @@ function vColl(){
       h("div",{class:"stat"},h("b",{text:fmt(sum(1))}),h("span",{text:"total prix bas"})),h("div",{class:"stat"},h("b",{text:fmt(sum(2))}),h("span",{text:"total prix haut"}))),
     h("p",{class:"note",text:"Totaux sur les "+P.length+" disques chiffrés ; les autres ne sont pas comptés, donc la valeur réelle est plus haute."}),
     search,h("button",{class:"btn sec",onclick:()=>{S.todo=!S.todo;render();},text:S.todo?"Voir tout":"Voir les "+todo+" à enrichir"}),items,
-    h("div",null,link(SHEET_URL,"Ouvrir le Google Sheet ↗")))];
+    h("div",null,link(sheetUrl(),"Ouvrir le Google Sheet ↗")))];
 }
 
 function vSet(){
   const f=(l,k,ph,type)=>{const i=h("input",{type:type||"text",placeholder:ph});i.value=LS(k);i.addEventListener("input",()=>LS(k,i.value.trim()));return h("div",null,h("label",{class:"f",text:l}),i);};
-  return [head("Réglages"),h("main",null,f("ID client Google (OAuth, type Web)","vs_gclient","xxxx.apps.googleusercontent.com"),f("Clé API Gemini (gratuite)","vs_gkey","AIza…","password"),f("Modèle (optionnel)","vs_model","gemini-3-flash-preview"),
-   h("p",{class:"note",text:"Ces valeurs restent uniquement sur ce téléphone. Voir le guide LISEZMOI pour les créer."}))];}
+  return [head("Réglages"),h("main",null,
+   h("h2",{text:"Reconnaissance des étiquettes"}),
+   f("Clé API Gemini (gratuite)","vs_gkey","AIza…","password"),
+   h("p",{class:"note"},"Crée ta clé gratuite sur ",link("https://aistudio.google.com/apikey","Google AI Studio ↗"),", copie-la ici : elle sert à lire les photos de macarons et reste uniquement sur ce téléphone."),
+   h("h2",{text:"Ma collection"}),
+   h("p",{class:"note",text:"Tes disques sont enregistrés dans un Google Sheet créé automatiquement dans TON Google Drive lors de ton premier enregistrement. L'app n'a accès qu'aux fichiers qu'elle crée, jamais au reste de ton Drive."}),
+   SHEET_ID?h("div",null,link(sheetUrl(),"Ouvrir mon Google Sheet ↗")):null,
+   h("details",{style:"margin-top:14px"},h("summary",{text:"Avancé"}),
+     f("ID client Google (OAuth, type Web) — optionnel","vs_gclient",DEFAULT_GCLIENT||"xxxx.apps.googleusercontent.com"),
+     f("Modèle Gemini (optionnel)","vs_model","gemini-3-flash-preview")))];}
 function render(){
   const app=$("#app");app.replaceChildren();
   let parts;
