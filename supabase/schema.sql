@@ -1,0 +1,116 @@
+-- =====================================================================
+-- Vinyl Smart Scan : base globale (Supabase / PostgreSQL)
+-- À coller dans Supabase > SQL Editor > New query, puis "Run".
+-- Principe : chaque utilisateur ne voit et ne supprime QUE ses lignes ;
+-- le super admin (table "admins") voit tout. Aucune règle d'accès
+-- n'existe pour "anon" : il faut être connecté.
+-- =====================================================================
+
+-- 1) Profils (un par utilisateur) + preuve du consentement ------------
+create table if not exists public.profiles (
+  id               uuid primary key references auth.users(id) on delete cascade,
+  email            text,
+  created_at       timestamptz not null default now(),
+  consent_at       timestamptz,      -- date d'acceptation du partage (RGPD) ; NULL = pas de partage
+  consent_version  text              -- version de la politique de confidentialité acceptée
+);
+
+-- 2) Super admins (géré uniquement depuis le SQL Editor) ---------------
+create table if not exists public.admins (
+  user_id uuid primary key references auth.users(id) on delete cascade
+);
+
+create or replace function public.is_admin()
+returns boolean
+language sql stable security definer set search_path = ''
+as $$
+  select exists (select 1 from public.admins where user_id = auth.uid());
+$$;
+
+-- 3) Scans / recherches (aucune notion de doublon ici) -----------------
+create table if not exists public.scans (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  created_at  timestamptz not null default now(),
+  kind        text not null check (kind in ('scan','saved')),  -- scan = identification, saved = disque enregistré
+  artist      text,
+  title       text,
+  label       text,
+  catno       text,
+  country     text,
+  year        text,
+  format      text,
+  mixes       text,
+  barcode     text,
+  confidence  text,
+  extra       jsonb              -- champs libres (prix, audio, pressage...) pour plus tard
+);
+create index if not exists scans_user_idx    on public.scans (user_id, created_at desc);
+create index if not exists scans_created_idx on public.scans (created_at desc);
+
+-- 4) Création automatique du profil à l'inscription --------------------
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  insert into public.profiles (id, email) values (new.id, new.email)
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+-- 5) Sécurité au niveau des lignes (RLS) -------------------------------
+alter table public.profiles enable row level security;
+alter table public.admins   enable row level security;   -- aucune policy : invisible via l'API
+alter table public.scans    enable row level security;
+
+-- profils : chacun lit / modifie le sien ; l'admin lit tout
+drop policy if exists "profil : lecture"       on public.profiles;
+drop policy if exists "profil : création"      on public.profiles;
+drop policy if exists "profil : modification"  on public.profiles;
+create policy "profil : lecture"      on public.profiles for select to authenticated
+  using (id = auth.uid() or public.is_admin());
+create policy "profil : création"     on public.profiles for insert to authenticated
+  with check (id = auth.uid());
+create policy "profil : modification" on public.profiles for update to authenticated
+  using (id = auth.uid()) with check (id = auth.uid());
+
+-- scans : on n'insère que pour soi-même ET seulement si le consentement est donné
+drop policy if exists "scans : insertion"   on public.scans;
+drop policy if exists "scans : lecture"     on public.scans;
+drop policy if exists "scans : suppression" on public.scans;
+create policy "scans : insertion" on public.scans for insert to authenticated
+  with check (
+    user_id = auth.uid()
+    and exists (select 1 from public.profiles p where p.id = auth.uid() and p.consent_at is not null)
+  );
+create policy "scans : lecture"     on public.scans for select to authenticated
+  using (user_id = auth.uid() or public.is_admin());
+create policy "scans : suppression" on public.scans for delete to authenticated
+  using (user_id = auth.uid() or public.is_admin());
+-- pas de policy "update" : une ligne envoyée ne peut plus être modifiée.
+
+-- 6) "Supprimer mon compte et mes données" (droit à l'effacement) ------
+create or replace function public.delete_my_account()
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  delete from auth.users where id = auth.uid();   -- supprime aussi profil et scans (cascade)
+end;
+$$;
+
+revoke all on function public.delete_my_account() from public, anon;
+grant execute on function public.delete_my_account() to authenticated;
+revoke all on function public.is_admin() from public, anon;
+grant execute on function public.is_admin() to authenticated;
+
+-- 7) Te nommer super admin (À FAIRE APRÈS ta première connexion à l'app) --
+-- Remplace l'adresse par ton adresse Google, puis exécute SEULEMENT cette ligne :
+-- insert into public.admins (user_id) select id from auth.users where email = 'TON_ADRESSE@gmail.com';
