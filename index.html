@@ -409,7 +409,7 @@ function vDone(){const d=S.saved;return [head("Enregistré"),h("main",null,
 
 /* ---------- collection ---------- */
 const num=v=>{const n=parseFloat(String(v==null?"":v).replace(/[^\d,.\-]/g,"").replace(",","."));return isFinite(n)?n:null;};
-async function loadColl(){S.collErr="";S.coll=null;render();try{S.coll=await readSheet("A2:T");}catch(e){S.collErr=(e&&e.message)||String(e);}render();}
+async function loadColl(){if(S.collLoading)return;S.collLoading=true;S.collErr="";S.coll=null;render();try{S.coll=await readSheet("A2:T");}catch(e){S.collErr=(e&&e.message)||String(e);}S.collLoading=false;render();}
 /* ---------- vue super admin : toute la base globale ---------- */
 async function admLoad(){
   S.adm={loading:true};
@@ -468,7 +468,7 @@ function openShared(){
     S.file=null;S.rec=r;S.cands=[];S.tab="scan";S.view="detail";
   }catch(e){}}
 function vColl(){
-  if(S.coll===null&&!S.collErr){loadColl();return [head("Collection"),h("main",null,h("div",{class:"banner"},"✦ Lecture du Google Sheet…"),h("div",{class:"bar"},h("i")))];}
+  if(S.coll===null&&!S.collErr){if(!S.collLoading)loadColl();return [head("Collection"),h("main",null,h("div",{class:"banner"},"✦ Lecture du Google Sheet…"),h("div",{class:"bar"},h("i")))];}
   if(S.collErr)return [head("Collection"),h("main",null,h("div",{class:"err",text:S.collErr}),h("button",{class:"btn sec",onclick:loadColl,text:"Réessayer"}))];
   const rows=S.coll.filter(r=>r&&r.length);
   const P=rows.map(r=>[num(r[8]),num(r[9]),num(r[10])]).filter(x=>x[0]!=null);
