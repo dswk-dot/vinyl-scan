@@ -84,7 +84,7 @@ nav button.on{color:var(--gold)}nav b{display:block;font-size:20px;font-weight:4
 const $=s=>document.querySelector(s);
 /* Chaque utilisateur a son propre Google Sheet, créé dans SON Drive à la première utilisation. */
 const TAB="Disques", SHEET_NAME="Ma collection de vinyles (Vinyl Smart Scan)";
-const DEFAULT_GCLIENT=""; /* ID client Google de l'app (public) : à renseigner pour que les utilisateurs n'aient rien à configurer */
+const DEFAULT_GCLIENT="877665488915-ntvkcb5go0530c93shp0hjev7cj9flt5.apps.googleusercontent.com"; /* ID client Google de l'app (public) : à renseigner pour que les utilisateurs n'aient rien à configurer */
 let SHEET_ID=(()=>{try{return localStorage.getItem("vs_sheet")||""}catch(e){return ""}})();
 const sheetUrl=()=>SHEET_ID?"https://docs.google.com/spreadsheets/d/"+SHEET_ID+"/edit":"https://drive.google.com/drive/my-drive";
 const SHEET_HEAD=["N°","Artiste","Titre","Label / Réf.","Mixes / faces","Audio (sources et liens)","Complet ou extrait","Mix identique au disque ?","Médiane Discogs (€)","Min (€)","Max (€)","Dernière vente","Remarques prix","Photo du macaron (lien Drive)","Page Discogs","Pressing Discogs","Statut","Date d'ajout","Confiance identification","Code-barres"];
