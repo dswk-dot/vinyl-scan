@@ -82,13 +82,8 @@ nav button.on{color:var(--gold)}nav b{display:block;font-size:20px;font-weight:4
 <script>
 "use strict";
 const $=s=>document.querySelector(s);
-/* Chaque utilisateur a son propre Google Sheet, créé dans SON Drive à la première utilisation. */
-const TAB="Disques", SHEET_NAME="Ma collection musicale (Music Smart Scan)", OLD_SHEET_NAME="Ma collection de vinyles (Vinyl Smart Scan)";
+/* Chaque utilisateur se connecte avec Google ; sa collection est stockée dans Supabase (règles RLS : chacun ne voit que ses lignes). */
 const DEFAULT_GCLIENT="877665488915-ntvkcb5go0530c93shp0hjev7cj9flt5.apps.googleusercontent.com"; /* ID client Google de l'app (public) : à renseigner pour que les utilisateurs n'aient rien à configurer */
-let SHEET_ID=(()=>{try{return localStorage.getItem("vs_sheet")||""}catch(e){return ""}})();
-const sheetUrl=()=>SHEET_ID?"https://docs.google.com/spreadsheets/d/"+SHEET_ID+"/edit":"https://drive.google.com/drive/my-drive";
-const SHEET_HEAD=["N°","Artiste","Titre","Label / Réf.","Mixes / faces","Audio (sources et liens)","Complet ou extrait","Mix identique au disque ?","Médiane Discogs (€)","Min (€)","Max (€)","Dernière vente","Remarques prix","Photo du macaron (lien Drive)","Page Discogs","Pressing Discogs","Statut","Date d'ajout","Confiance identification","Code-barres"];
-const SRV_SHEETS="Google Sheets", SRV_DRIVE="Google Drive";
 const SOURCES=[
  ["YouTube",q=>"https://www.youtube.com/results?search_query="+q],
  ["SoundCloud",q=>"https://soundcloud.com/search?q="+q],
@@ -102,7 +97,7 @@ const SOURCES=[
  ["Discogs",q=>"https://www.discogs.com/search/?type=release&q="+q]
 ];
 const STATES=[["","—"],["complet","Complet"],["extrait","Extrait"],["absent","Absent"]];
-const S={tab:"scan",view:"scan",fmt:"Vinyl",file:null,preview:null,step:0,cands:[],err:"",rec:null,saveMsg:"",saved:null,coll:null,collErr:"",q:"",todo:false,open:null,dups:[],dupOk:false,rates:{usd:0.87,gbp:1.15}};
+const S={agree:(()=>{try{return localStorage.getItem("vs_agree")==="1"}catch(e){return false}})(),tab:"scan",view:"scan",fmt:"Vinyl",file:null,preview:null,step:0,cands:[],err:"",rec:null,saveMsg:"",saved:null,coll:null,collErr:"",q:"",todo:false,open:null,dups:[],dupOk:false,rates:{usd:0.87,gbp:1.15}};
 try{const r=JSON.parse(localStorage.getItem("vs_rates")||"null");if(r&&r.usd&&r.gbp)S.rates=r;}catch(e){}
 
 function h(tag,a,...kids){const e=document.createElement(tag);for(const k in(a||{})){const v=a[k];if(v==null||v===false)continue;if(k==="class")e.className=v;else if(k==="text")e.textContent=v;else if(k.slice(0,2)==="on")e.addEventListener(k.slice(2),v);else e.setAttribute(k,v===true?"":v);}for(const c of kids.flat()){if(c==null||c===false)continue;e.append(c&&c.nodeType?c:document.createTextNode(String(c)));}return e;}
@@ -110,16 +105,8 @@ function link(href,text){return /^https:\/\//.test(href)?h("a",{href,target:"_bl
 const CAM='<svg viewBox="0 0 24 24" fill="none" stroke="#1a1405" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>';
 function svg(s){const d=document.createElement("span");d.innerHTML=s;return d.firstChild;}
 
-/* ---------- connecteurs (Google REST) ---------- */
+/* ---------- utilitaires ---------- */
 const LS=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k)||"";localStorage.setItem(k,v)}catch(e){}return v};
-let TOK=null,TOKEXP=0;
-function gToken(){return new Promise((ok,ko)=>{
-  if(TOK&&Date.now()<TOKEXP-60000)return ok(TOK);
-  const cid=LS("vs_gclient")||DEFAULT_GCLIENT;if(!cid)return ko(new Error("Renseigne l'ID client Google dans Réglages (Avancé)."));
-  if(!window.google||!google.accounts)return ko(new Error("Service Google non chargé (connexion internet ?)."));
-  const c=google.accounts.oauth2.initTokenClient({client_id:cid,scope:"https://www.googleapis.com/auth/drive.file",callback:r=>{if(r.error)return ko(new Error("Connexion Google refusée : "+r.error));TOK=r.access_token;TOKEXP=Date.now()+(r.expires_in||3600)*1000;ok(TOK);},error_callback:e=>ko(new Error("Connexion Google impossible : "+(e&&e.type||"erreur")))});
-  c.requestAccessToken({prompt:TOK?"":"consent"});});}
-async function gfetch(url,opt){const t=await gToken();opt=opt||{};opt.headers=Object.assign({Authorization:"Bearer "+t},opt.headers||{});const r=await fetch(url,opt);if(!r.ok){let m="";try{m=(await r.json()).error.message}catch(e){}throw new Error("Google "+r.status+" : "+m);}return r.json();}
 /* ---------- base globale (Supabase) : réplique des scans et disques enregistrés, uniquement avec consentement ---------- */
 const SB_URL="https://gcnsutwmudebjsoztehk.supabase.co",SB_KEY="sb_publishable_zBRLw3m2CZVpVHfHFO46gw_hug4q77h",PRIV_VERSION="2026-12"; /* clé publique par conception : la sécurité est assurée par les règles RLS */
 const sbH=t=>({apikey:SB_KEY,"content-type":"application/json",Authorization:"Bearer "+(t||SB_KEY)});
@@ -164,46 +151,20 @@ async function sbMount(){
   const raw=crypto.getRandomValues(new Uint32Array(4)).join("-");
   google.accounts.id.initialize({client_id:cid,nonce:await sha256hex(raw),callback:r=>sbOnCred(r,raw),ux_mode:"popup"});
   google.accounts.id.renderButton(el,{theme:"filled_black",size:"large",text:"signin_with",shape:"pill"});}
-async function sbWithdraw(){
-  try{const t=await sbToken(),s=sbSess();if(t&&s)await fetch(SB_URL+"/rest/v1/profiles?id=eq."+s.uid,{method:"PATCH",headers:Object.assign(sbH(t),{Prefer:"return=minimal"}),body:JSON.stringify({consent_at:null,consent_version:null})});}catch(e){}
-  LS("vs_consent","");LS("vs_sb","");LS("vs_q","[]");S.agree=false;S.sbErr="";S.isAdmin=undefined;S.adm=null;if(S.tab==="adm")S.tab="set";render();}
+function sbLogout(){
+  LS("vs_consent","");LS("vs_sb","");LS("vs_q","[]");S.sbErr="";S.isAdmin=undefined;S.adm=null;S.sbRows=undefined;S.tab="scan";S.view="scan";render();}
 async function sbDelete(){
-  if(!confirm("Supprimer définitivement ton compte et toutes tes données dans la base globale ? Ton Google Sheet personnel n'est pas touché."))return;
+  if(!confirm("Supprimer définitivement ton compte et toutes tes données dans la base globale ? Tes photos et ta collection seront effacées."))return;
   try{const t=await sbToken();if(!t)throw new Error("Session expirée : reconnecte-toi puis réessaie.");
+    const s=sbSess();
+    for(let k=0;k<5&&s;k++){const lr=await fetch(SB_URL+"/storage/v1/object/list/photos",{method:"POST",headers:sbH(t),body:JSON.stringify({prefix:s.uid,limit:1000})});
+      const it=lr.ok?await lr.json():[];if(!it.length)break;
+      await fetch(SB_URL+"/storage/v1/object/photos",{method:"DELETE",headers:sbH(t),body:JSON.stringify({prefixes:it.map(i=>s.uid+"/"+i.name)})});}
     const r=await fetch(SB_URL+"/rest/v1/rpc/delete_my_account",{method:"POST",headers:sbH(t),body:"{}"});
     if(!r.ok)throw new Error("Erreur "+r.status);
-    LS("vs_consent","");LS("vs_sb","");LS("vs_q","[]");S.agree=false;S.sbErr="";alert("Compte et données supprimés.");
+    LS("vs_consent","");LS("vs_sb","");LS("vs_q","[]");S.agree=false;LS("vs_agree","");S.sbErr="";S.sbRows=undefined;S.tab="scan";S.view="scan";alert("Compte et données supprimés.");
   }catch(e){S.sbErr="Suppression impossible : "+((e&&e.message)||e);}
   render();}
-let SHEETP=null;
-function ensureSheet(){
-  if(SHEETP)return SHEETP;
-  const SH="https://sheets.googleapis.com/v4/spreadsheets";
-  SHEETP=(async()=>{
-    if(SHEET_ID){
-      try{await gfetch(SH+"/"+SHEET_ID+"?fields=spreadsheetId");return SHEET_ID;}
-      catch(e){if(!/Google (404|403)/.test(e.message))throw e;SHEET_ID="";LS("vs_sheet","");}
-    }
-    /* autre appareil / données locales effacées : on retrouve le Sheet créé par l'app dans le Drive */
-    const q=encodeURIComponent("(name='"+SHEET_NAME+"' or name='"+OLD_SHEET_NAME+"') and mimeType='application/vnd.google-apps.spreadsheet' and trashed=false");
-    const l=await gfetch("https://www.googleapis.com/drive/v3/files?q="+q+"&orderBy=createdTime&pageSize=5&fields=files(id)");
-    if(l.files&&l.files.length)SHEET_ID=l.files[0].id;
-    else{
-      const c=await gfetch(SH,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({properties:{title:SHEET_NAME},sheets:[{properties:{title:TAB,gridProperties:{frozenRowCount:1}}}]})});
-      SHEET_ID=c.spreadsheetId;
-      await gfetch(SH+"/"+SHEET_ID+"/values/"+encodeURIComponent(TAB+"!A1:T1")+"?valueInputOption=RAW",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({values:[SHEET_HEAD]})});
-    }
-    LS("vs_sheet",SHEET_ID);return SHEET_ID;
-  })();
-  SHEETP.catch(()=>{SHEETP=null;});
-  return SHEETP;
-}
-async function readSheet(range){await ensureSheet();const r=await gfetch("https://sheets.googleapis.com/v4/spreadsheets/"+SHEET_ID+"/values/"+encodeURIComponent(TAB+"!"+range));return r.values||[];}
-async function writeRow(row,vals){await ensureSheet();return gfetch("https://sheets.googleapis.com/v4/spreadsheets/"+SHEET_ID+"/values/"+encodeURIComponent(TAB+"!A"+row+":T"+row)+"?valueInputOption=USER_ENTERED",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({values:[vals]})});}
-async function driveUpload(title,blob){const t=await gToken(),bd="vsb"+Date.now(),meta=JSON.stringify({name:title,mimeType:"image/jpeg"});
-  const body=new Blob(["--"+bd+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"+meta+"\r\n--"+bd+"\r\nContent-Type: image/jpeg\r\n\r\n",blob,"\r\n--"+bd+"--"]);
-  const r=await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink",{method:"POST",headers:{Authorization:"Bearer "+t,"Content-Type":"multipart/related; boundary="+bd},body});
-  if(!r.ok)throw new Error("Drive "+r.status);return r.json();}
 
 /* ---------- images ---------- */
 function loadImg(f){return new Promise((ok,ko)=>{const u=URL.createObjectURL(f),i=new Image();i.onload=()=>{URL.revokeObjectURL(u);ok(i)};i.onerror=ko;i.src=u;});}
@@ -266,40 +227,39 @@ const hit=(a,b)=>a.length>=3&&b.length>=3&&(a===b||a.includes(b)||b.includes(a))
 function findDups(r,rows){
   const art=nz(r.artist),tit=nz(r.title),cat=nz(r.catno),bar=String(r.barcode||"").replace(/\D/g,"");
   const out=[];
-  rows.forEach((row,i)=>{
-    const c=k=>row[k]||"";
-    if(!c(1)&&!c(2))return;
-    const why=[];
-    if(bar.length>=8&&[3,15,19].some(k=>String(c(k)).replace(/\s+/g,"").includes(bar)))why.push("même code-barres");
-    if(cat.length>=4&&[3,15].some(k=>nz(c(k)).includes(cat)))why.push("même n° de catalogue ("+r.catno+")");
-    if(hit(art,nz(c(1)))&&hit(tit,nz(c(2))))why.push("même artiste et même titre");
-    if(why.length)out.push({n:c(0),row:i+2,artist:c(1),title:c(2),ref:c(3),why,strong:why.some(w=>w!=="même artiste et même titre")});
+  rows.forEach(x=>{
+    if(!x.artist&&!x.title)return;
+    const e=x.extra||{},ref=[x.label,x.catno].filter(Boolean).join(" – "),why=[];
+    if(bar.length>=8&&[x.barcode,x.label,e.pressing].some(v=>String(v||"").replace(/\s+/g,"").includes(bar)))why.push("même code-barres");
+    if(cat.length>=4&&[x.label,x.catno,e.pressing].some(v=>nz(v).includes(cat)))why.push("même n° de catalogue ("+r.catno+")");
+    if(hit(art,nz(x.artist))&&hit(tit,nz(x.title)))why.push("même artiste et même titre");
+    if(why.length)out.push({n:e.n||"",artist:x.artist||"",title:x.title||"",ref,why,strong:why.some(w=>w!=="même artiste et même titre")});
   });
   return out.sort((a,b)=>b.strong-a.strong);
 }
+async function sbGet(path){const t=await sbToken();if(!t)throw new Error("Session expirée : reconnecte-toi.");const r=await fetch(SB_URL+"/rest/v1/"+path,{headers:sbH(t)});if(!r.ok)throw new Error("Base : erreur "+r.status);return r.json();}
 async function save(){
-  const r=S.rec;S.view="saving";S.saveMsg=S.dupOk?"Numérotation…":"Recherche de doublons…";S.err="";render();
+  const r=S.rec;S.view="saving";S.saveMsg="Recherche de doublons…";S.err="";render();
+  let photo=null,tok=null;
   try{
-    if(!S.dupOk){
-      const all=await readSheet("A2:T");
-      const d=findDups(r,all);
-      if(d.length){S.dups=d;S.view="dup";render();return;}
-    }
-    S.saveMsg="Numérotation…";render();
-    const col=await readSheet("A:A");
-    const nums=col.slice(1).map(x=>parseInt(x[0],10)).filter(Number.isFinite);
-    const n=(nums.length?Math.max(...nums):0)+1,row=col.length+1;
-    let url="";
-    if(S.file){S.saveMsg="Envoi de la photo sur Drive…";render();
-      const blob=await shrink(S.file,1800,0.85);
-      const title=("Photo "+n+" - "+r.artist+" - "+r.title+".jpg").replace(/[\/\\:*?"<>|]/g,"");
-      const up=await driveUpload(title,blob);
-      url=(up&&up.webViewLink)||"";}
-    S.saveMsg="Écriture dans Google Sheets…";render();
-    await writeRow(row,buildRow(r,n,url));
-    S.saved={n,row,url,todo:buildRow(r,n,url)[16]};
-    sbSend("saved",r,{n,med:r2(toEur(r.med,r.cur)),min:r2(toEur(r.min,r.cur)),max:r2(toEur(r.max,r.cur)),ident:r.ident,statut:S.saved.todo,discogs:r.discogs||null,pressing:r.pressing||null,notes:r.notes||null});S.coll=null;S.dupOk=false;S.dups=[];S.view="done";render();
-  }catch(e){S.err=(e&&e.message)||String(e);S.view="detail";render();}
+    tok=await sbToken();const s=sbSess();if(!tok||!s)throw new Error("Session expirée : reconnecte-toi.");
+    const all=await sbGet("scans?select=id,artist,title,label,catno,barcode,extra&kind=eq.saved&user_id=eq."+s.uid+"&limit=5000");
+    if(!S.dupOk){const d=findDups(r,all);if(d.length){S.dups=d;S.view="dup";render();return;}}
+    const n=Math.max(0,...all.map(x=>parseInt(x.extra&&x.extra.n,10)).filter(Number.isFinite))+1;
+    if(S.file){S.saveMsg="Envoi de la photo…";render();
+      const blob=await shrink(S.file,1400,0.8),path=s.uid+"/"+n+"-"+Date.now()+".jpg";
+      const u=await fetch(SB_URL+"/storage/v1/object/photos/"+path,{method:"POST",headers:{apikey:SB_KEY,Authorization:"Bearer "+tok,"content-type":"image/jpeg"},body:blob});
+      if(!u.ok)throw new Error("Photo non envoyée ("+u.status+")");photo=path;}
+    S.saveMsg="Enregistrement…";render();
+    const row=buildRow(r,n,""),nn=v=>(v==null||v==="")?null:String(v).slice(0,1000);
+    const extra={n,audio:row[5],complet:row[6],mix_identique:row[7],mediane:row[8],min:row[9],max:row[10],derniere_vente:row[11],remarques_prix:row[12],discogs:row[14],pressing:row[15],statut:row[16],date:row[17],ident:r.ident,notes:r.notes};
+    Object.keys(extra).forEach(k=>{if(extra[k]===""||extra[k]==null)delete extra[k];});
+    const ins=await fetch(SB_URL+"/rest/v1/scans",{method:"POST",headers:Object.assign(sbH(tok),{Prefer:"return=minimal"}),body:JSON.stringify({kind:"saved",artist:nn(r.artist),title:nn(r.title),label:nn(r.label),catno:nn(r.catno),country:nn(r.country),year:nn(r.year),format:nn(r.format),mixes:nn(r.mixes),barcode:nn(r.barcode),confidence:nn(r.conf),extra,photo_path:photo})});
+    if(!ins.ok)throw new Error("Enregistrement refusé ("+ins.status+")");
+    S.saved={n,todo:row[16]};S.sbRows=undefined;S.dupOk=false;S.dups=[];S.view="done";render();
+  }catch(e){
+    if(photo&&tok){try{await fetch(SB_URL+"/storage/v1/object/photos/"+photo,{method:"DELETE",headers:sbH(tok)});}catch(x){}}
+    S.err=(e&&e.message)||String(e);S.view="detail";render();}
 }
 function vDup(){
   const d=S.dups,r=S.rec,strong=d.some(x=>x.strong);
@@ -307,12 +267,11 @@ function vDup(){
     h("div",{class:"err",text:(strong?"Ce disque semble déjà être dans ta collection.":"Un disque très ressemblant existe déjà.")+" Rien n'a été enregistré."}),
     h("h2",{text:"Nouveau : "+r.artist+" – "+r.title}),
     ...d.map(x=>h("div",{class:"okbox",style:"margin:8px 0"},
-      h("b",{text:"n° "+x.n+" (ligne "+x.row+")"}),h("br"),
+      h("b",{text:x.n?"n° "+x.n:"Déjà enregistré"}),h("br"),
       x.artist+" – "+x.title,h("br"),
       x.ref?h("span",{class:"note",text:x.ref}):null,x.ref?h("br"):null,
       h("span",{class:"note",text:"Raison : "+x.why.join(", ")}))),
     h("p",{class:"note",text:"Même titre mais autre pressage (autre label ou n° de catalogue) ? Dans ce cas ce n'est pas un doublon : tu peux l'enregistrer quand même."}),
-    h("div",null,link(sheetUrl(),"Ouvrir le Google Sheet ↗")),
     h("div",{class:"bottom",style:"margin:12px 0 0"},
       h("button",{class:"btn sec",onclick:()=>{S.dups=[];S.dupOk=false;S.file=null;S.cands=[];S.rec=null;S.view="scan";render();},text:"Annuler (c'est un doublon)"}),
       h("button",{class:"btn",onclick:()=>{S.dupOk=true;save();},text:"Enregistrer quand même (autre pressage)"})))];
@@ -330,7 +289,7 @@ function vScan(){
   return [head("Smart Scan"),
     h("main",null,S.err?h("div",{class:"err",text:S.err}):null,vf,sh,h("button",{class:"btn sec",onclick:()=>pickFile(false),text:"Choisir une photo de la galerie"}),
       h("button",{class:"btn sec",onclick:()=>{S.file=null;S.rec=newRec();S.view="detail";render();},text:"Saisir un disque à la main"}),
-      h("p",{class:"note",text:"L'identification lit l'étiquette. Audio et prix se complètent à l'étape suivante, puis tout est enregistré dans ton Google Sheet."}))];
+      h("p",{class:"note",text:"L'identification lit l'étiquette. Audio et prix se complètent à l'étape suivante, puis tout est enregistré dans ta collection."}))];
 }
 function vIdentify(){
   const st=(i,t,d)=>h("div",{class:"step"},h("div",{class:"dot "+(S.step>i?"done":S.step===i?"on":"")}),h("div",null,h("b",{text:t}),h("span",{text:d})));
@@ -399,17 +358,14 @@ function vDetail(){
     h("p",{class:"note",text:"Identification : "+(CL[r.conf]?CL[r.conf][0]:"saisie manuelle")+(r.notes?" — "+r.notes:"")}));
   upd();
   return [head("Fiche disque",back(()=>{S.view=S.cands.length?"results":"scan";render();})),main,
-    h("div",{class:"bottom",style:"margin:0;padding-left:16px;padding-right:16px"},h("button",{class:"btn",onclick:()=>{if(!r.artist.trim()||!r.title.trim()){S.err="Artiste et titre sont requis.";render();return;}save();},text:"Enregistrer dans Google Sheets"}))];
+    h("div",{class:"bottom",style:"margin:0;padding-left:16px;padding-right:16px"},h("button",{class:"btn",onclick:()=>{if(!r.artist.trim()||!r.title.trim()){S.err="Artiste et titre sont requis.";render();return;}save();},text:"Enregistrer dans ma collection"}))];
 }
 function vSaving(){return [head("Enregistrement"),h("main",null,h("div",{class:"banner"},"✦ "+S.saveMsg),h("div",{class:"bar"},h("i")))];}
 function vDone(){const d=S.saved;return [head("Enregistré"),h("main",null,
-  h("div",{class:"okbox"},"Disque n° "+d.n+" ajouté en ligne "+d.row+" du tableau.",h("br"),"Statut : "+d.todo+(d.todo==="À enrichir"?" (audio ou prix à compléter)":"")),
-  d.url?h("div",null,"Photo : ",link(d.url,"voir sur Drive ↗")):null,h("div",null,link(sheetUrl(),"Ouvrir le Google Sheet ↗")),
+  h("div",{class:"okbox"},"Disque n° "+d.n+" enregistré dans ta collection.",h("br"),"Statut : "+d.todo+(d.todo==="À enrichir"?" (audio ou prix à compléter)":"")),
   h("button",{class:"btn sec",onclick:()=>shareDisc(shObjRec(S.rec||{})),text:"📤 Partager ce disque"}),h("button",{class:"btn",onclick:()=>{S.view="scan";S.rec=null;S.saved=null;S.cands=[];render();},text:"📷 Scan suivant"}))];}
 
 /* ---------- collection ---------- */
-const num=v=>{const n=parseFloat(String(v==null?"":v).replace(/[^\d,.\-]/g,"").replace(",","."));return isFinite(n)?n:null;};
-async function loadColl(){if(S.collLoading)return;S.collLoading=true;S.collErr="";S.coll=null;render();try{S.coll=await readSheet("A2:T");}catch(e){S.collErr=(e&&e.message)||String(e);}S.collLoading=false;render();}
 /* ---------- vue super admin : toute la base globale ---------- */
 async function admLoad(){
   S.adm={loading:true};
@@ -467,78 +423,64 @@ function openShared(){
     const r=newRec({artist:o.a,title:o.t,label:o.l,mixes:o.m,barcode:o.b,format:/cassette/i.test((o.y||"")+(o.l||""))?"Cassette":/\bcd\b/i.test((o.y||"")+(o.l||""))?"CD":'12"',notes:"Reçu par partage"+(o.y?" ("+o.y+")":"")});r.discogs=o.d||"";
     S.file=null;S.rec=r;S.cands=[];S.tab="scan";S.view="detail";
   }catch(e){}}
-/* ---------- collection stockée dans Supabase (mes scans et mes disques enregistrés) ---------- */
+/* ---------- collection (stockée dans Supabase) ---------- */
+const num=v=>{const n=parseFloat(String(v==null?"":v).replace(/[^\d,.\-]/g,"").replace(",","."));return isFinite(n)?n:null;};
 async function loadSb(){
   if(S.sbLoading)return;S.sbLoading=true;S.sbRowsErr="";
-  try{const t=await sbToken(),s=sbSess();if(!t||!s)throw new Error("Session expirée : reconnecte-toi dans Réglages.");
-    const r=await fetch(SB_URL+"/rest/v1/scans?select=*&user_id=eq."+s.uid+"&order=created_at.desc&limit=1000",{headers:sbH(t)});
-    if(!r.ok)throw new Error("Erreur "+r.status);S.sbRows=await r.json();
+  try{const s=sbSess();if(!s)throw new Error("Session expirée : reconnecte-toi.");
+    S.sbRows=await sbGet("scans?select=*&user_id=eq."+s.uid+"&order=created_at.desc&limit=2000");
   }catch(e){S.sbRowsErr=(e&&e.message)||String(e);}
   S.sbLoading=false;render();}
-function vSb(){
-  const left=null;
-  if(!sbOn())return [head("Collection"),h("main",null,h("p",{class:"note",text:"Active le partage dans Réglages (« Base communautaire ») pour voir ici tes scans et tes disques enregistrés dans la base globale."}))];
-  if(S.sbRows===undefined&&!S.sbRowsErr){if(!S.sbLoading)loadSb();return [head("Collection"),h("main",null,h("div",{class:"banner"},"✦ Lecture de ta base…"),h("div",{class:"bar"},h("i")))];}
+async function openPhoto(path){
+  try{const t=await sbToken();const r=await fetch(SB_URL+"/storage/v1/object/sign/photos/"+path,{method:"POST",headers:sbH(t),body:JSON.stringify({expiresIn:600})});
+    if(!r.ok)throw new Error(r.status);const j=await r.json();window.open(SB_URL+"/storage/v1"+j.signedURL,"_blank","noopener");}
+  catch(e){alert("Photo introuvable.");}}
+function exportCsv(rows){
+  const q=v=>'"'+String(v==null?"":v).replace(/"/g,'""')+'"',H=["N°","Artiste","Titre","Label","Réf.","Pays","Année","Format","Mixes","Code-barres","Médiane (€)","Min (€)","Max (€)","Dernière vente","Discogs","Pressing","Statut","Date"];
+  const L=rows.filter(x=>x.kind==="saved").sort((a,b)=>(+((a.extra||{}).n)||0)-(+((b.extra||{}).n)||0)).map(x=>{const e=x.extra||{};return [e.n,x.artist,x.title,x.label,x.catno,x.country,x.year,x.format,x.mixes,x.barcode,e.mediane,e.min,e.max,e.derniere_vente,e.discogs,e.pressing,e.statut,e.date||x.created_at.slice(0,10)].map(q).join(",");});
+  const blob=new Blob(["\ufeff"+[H.map(q).join(","),...L].join("\n")],{type:"text/csv;charset=utf-8"}),a=h("a",{href:URL.createObjectURL(blob),download:"ma-collection-music-smart-scan.csv"});document.body.append(a);a.click();a.remove();}
+function vColl(){
+  if(S.sbRows===undefined&&!S.sbRowsErr){if(!S.sbLoading)loadSb();return [head("Collection"),h("main",null,h("div",{class:"banner"},"✦ Lecture de ta collection…"),h("div",{class:"bar"},h("i")))];}
   if(S.sbRowsErr)return [head("Collection"),h("main",null,h("div",{class:"err",text:S.sbRowsErr}),h("button",{class:"btn sec",onclick:()=>{S.sbRows=undefined;S.sbRowsErr="";S.sbLoading=false;render();},text:"Réessayer"}))];
   const all=S.sbRows,k=S.sbKind||"saved",qq=(S.q||"").trim().toLowerCase();
-  const nS=all.filter(x=>x.kind==="saved").length,nC=all.filter(x=>x.kind==="scan").length;
-  const list=all.filter(x=>x.kind===k&&(!qq||[x.artist,x.title,x.label,x.catno].join(" ").toLowerCase().includes(qq)));
+  const saved=all.filter(x=>x.kind==="saved"),nC=all.filter(x=>x.kind==="scan").length;
+  const P=saved.map(x=>{const e=x.extra||{};return [num(e.mediane!=null?e.mediane:e.med),num(e.min),num(e.max)];}).filter(x=>x[0]!=null);
+  const sum=i=>P.reduce((a,x)=>a+(x[i]||0),0),fmt=n=>Math.round(n).toLocaleString("fr-FR")+" €";
+  const todo=saved.filter(x=>(x.extra||{}).statut==="À enrichir").length;
+  const list=all.filter(x=>x.kind===k&&(k==="scan"||!S.todo||(x.extra||{}).statut==="À enrichir")&&(!qq||[x.artist,x.title,x.label,x.catno].join(" ").toLowerCase().includes(qq)));
   const eur=v=>v==null||v===""?"":(typeof v==="number"?v+" €":String(v));
   const items=list.slice(0,150).map(x=>{const e=x.extra||{},o=S.open===x.id,med=eur(e.mediane!=null?e.mediane:e.med);
     return h("div",{class:"ci",onclick:()=>{S.open=o?null:x.id;render();}},
       h("div",{class:"t",text:(e.n?"#"+e.n+" ":"")+(x.artist||"?")+" – "+(x.title||"?")}),
       h("div",{class:"s",text:[x.label,x.catno,x.format].filter(Boolean).join(" · ")}),
-      h("div",{class:"p"},med?"Médiane "+med:h("span",{class:"todo",text:k==="scan"?"Recherche":"Prix à trouver"}),"  · "+new Date(x.created_at).toLocaleDateString("fr-FR")),
-      o?h("div",null,h("pre",{text:"Mixes : "+(x.mixes||"")+"\nCode-barres : "+(x.barcode||"")+"\nConfiance : "+(x.confidence||"")+(e.audio?"\nAudio : "+e.audio:"")+(e.remarques_prix||e.notes?"\nRemarques : "+(e.remarques_prix||e.notes):"")+(e.pressing?"\nPressage : "+e.pressing:"")}),
-        h("div",{style:"margin-top:6px"},/^https:\/\//.test(e.discogs||"")?link(e.discogs,"Discogs ↗"):null),
+      h("div",{class:"p"},med?"Médiane "+med+(e.min&&e.max?" ("+eur(e.min)+" – "+eur(e.max)+")":""):h("span",{class:"todo",text:k==="scan"?"Recherche":"Prix à trouver"}),e.statut==="À enrichir"?h("span",{class:"todo",text:"  · À enrichir"}):null,"  · "+new Date(x.created_at).toLocaleDateString("fr-FR")),
+      o?h("div",null,h("pre",{text:"Mixes : "+(x.mixes||"")+"\nCode-barres : "+(x.barcode||"")+"\nConfiance : "+(x.confidence||"")+(e.audio?"\nAudio : "+e.audio:"")+(e.complet?"\nComplet/extrait : "+e.complet:"")+(e.mix_identique?"\nMix identique : "+e.mix_identique:"")+(e.remarques_prix?"\nPrix : "+e.remarques_prix:"")+(e.notes?"\nNotes : "+e.notes:"")+(e.pressing?"\nPressage : "+e.pressing:"")}),
+        h("div",{style:"margin-top:6px"},x.photo_path?h("a",{href:"#",onclick:ev=>{ev.preventDefault();ev.stopPropagation();openPhoto(x.photo_path);},text:"Photo ↗"}):(/^https:\/\//.test(e.photo||"")?link(e.photo,"Photo (ancien Drive) ↗"):null)," ",/^https:\/\//.test(e.discogs||"")?link(e.discogs,"Discogs ↗"):null),
         h("button",{class:"btn sec",style:"margin-top:8px",onclick:ev=>{ev.stopPropagation();shareDisc({a:x.artist,t:x.title,l:[x.label,x.catno].filter(Boolean).join(" – "),y:x.format,m:x.mixes,b:x.barcode,d:e.discogs});},text:"📤 Partager ce disque"})):null);});
   const search=h("input",{type:"search",placeholder:"Rechercher artiste, titre, label…"});search.value=S.q;search.addEventListener("input",()=>{S.q=search.value;const p=search.selectionStart;render();const n=document.querySelector("input[type=search]");if(n){n.focus();n.setSelectionRange(p,p);}});
   const kb=(v,l)=>h("button",{class:"pill",style:k===v?"border-color:#f5c542;color:#f5c542":"",onclick:()=>{S.sbKind=v;render();},text:l});
   return [head("Collection",null,h("button",{class:"right",onclick:()=>{S.sbRows=undefined;S.sbLoading=false;render();},text:"↻"})),h("main",null,
-    h("div",{style:"display:flex;gap:8px;margin-bottom:8px"},kb("saved","Enregistrés ("+nS+")"),kb("scan","Scans ("+nC+")")),
-    h("p",{class:"note",text:"Ce que tu as envoyé dans la base globale (texte uniquement, sans photos)."}),search,items)];}
-function collTabs(){const b=(v,l)=>h("button",{class:"pill",style:(S.src||"sheet")===v?"border-color:#f5c542;color:#f5c542":"",onclick:()=>{S.src=v;S.open=null;render();},text:l});return h("div",{style:"display:flex;gap:8px;margin-bottom:10px"},b("sheet","Google Sheet"),b("sb","Base globale (Supabase)"));}
-function vColl(){const parts=S.src==="sb"?vSb():vSheet();const m=parts.find(x=>x&&x.tagName==="MAIN");if(m)m.prepend(collTabs());return parts;}
-function vSheet(){
-  if(S.coll===null&&!S.collErr){if(!S.collLoading)loadColl();return [head("Collection"),h("main",null,h("div",{class:"banner"},"✦ Lecture du Google Sheet…"),h("div",{class:"bar"},h("i")))];}
-  if(S.collErr)return [head("Collection"),h("main",null,h("div",{class:"err",text:S.collErr}),h("button",{class:"btn sec",onclick:loadColl,text:"Réessayer"}))];
-  const rows=S.coll.filter(r=>r&&r.length);
-  const P=rows.map(r=>[num(r[8]),num(r[9]),num(r[10])]).filter(x=>x[0]!=null);
-  const sum=i=>P.reduce((a,x)=>a+(x[i]||0),0);
-  const fmt=n=>Math.round(n).toLocaleString("fr-FR")+" €";
-  const todo=rows.filter(r=>r[16]==="À enrichir").length;
-  const qq=S.q.trim().toLowerCase();
-  const list=rows.filter(r=>(!S.todo||r[16]==="À enrichir")&&(!qq||(r.slice(1,4).join(" ")).toLowerCase().includes(qq))).reverse();
-  const items=list.slice(0,80).map(r=>{const o=S.open===r[0];
-    return h("div",{class:"ci",onclick:()=>{S.open=o?null:r[0];render();}},
-      h("div",{class:"t",text:"#"+r[0]+" "+(r[1]||"")+" – "+(r[2]||"")}),h("div",{class:"s",text:r[3]||""}),
-      h("div",{class:"p"},num(r[8])!=null?"Médiane "+r[8]+(String(r[8]).includes("€")?"":" €")+(r[9]!==""&&r[9]!=null?" ("+r[9]+(String(r[9]).includes("€")?"":" €")+" – "+r[10]+(String(r[10]).includes("€")?"":" €")+")":"")+(r[11]?" · "+r[11]:""):h("span",{class:"todo",text:"Prix à trouver"}),r[16]==="À enrichir"?h("span",{class:"todo",text:"  · À enrichir"}):null),
-      o?h("div",null,h("pre",{text:"Mixes : "+(r[4]||"")+"\nAudio : "+(r[5]||"")+"\nComplet/extrait : "+(r[6]||"")+"\nMix identique : "+(r[7]||"")+"\nPrix : "+(r[12]||"")+"\nPressage : "+(r[15]||"")}),
-        h("div",{style:"margin-top:6px"},/^https:\/\//.test(r[13]||"")?link(r[13],"Photo ↗"):null," ",/^https:\/\//.test(r[14]||"")?link(r[14],"Discogs ↗"):null),h("button",{class:"btn sec",style:"margin-top:8px",onclick:e=>{e.stopPropagation();shareDisc(shObjRow(r));},text:"📤 Partager ce disque"})):null);});
-  const search=h("input",{type:"search",placeholder:"Rechercher artiste, titre, label…"});search.value=S.q;search.addEventListener("input",()=>{S.q=search.value;const p=search.selectionStart;render();const n=document.querySelector("input[type=search]");if(n){n.focus();n.setSelectionRange(p,p);}});
-  return [head("Collection",null,h("button",{class:"right",onclick:loadColl,text:"↻"})),h("main",null,
-    h("div",{class:"stats"},h("div",{class:"stat"},h("b",{text:rows.length}),h("span",{text:"disques"})),h("div",{class:"stat"},h("b",{text:P.length}),h("span",{text:"avec prix"})),
-      h("div",{class:"stat"},h("b",{text:fmt(sum(0))}),h("span",{text:"total médiane"})),h("div",{class:"stat"},h("b",{text:P.length?(sum(0)/P.length).toFixed(2)+" €":"—"}),h("span",{text:"médiane moyenne / disque"})),
-      h("div",{class:"stat"},h("b",{text:fmt(sum(1))}),h("span",{text:"total prix bas"})),h("div",{class:"stat"},h("b",{text:fmt(sum(2))}),h("span",{text:"total prix haut"}))),
-    h("p",{class:"note",text:"Totaux sur les "+P.length+" disques chiffrés ; les autres ne sont pas comptés, donc la valeur réelle est plus haute."}),
-    search,h("button",{class:"btn sec",onclick:()=>{S.todo=!S.todo;render();},text:S.todo?"Voir tout":"Voir les "+todo+" à enrichir"}),items,
-    h("div",null,link(sheetUrl(),"Ouvrir le Google Sheet ↗")))];
-}
-
-function vShare(){
-  const on=sbOn(),s=sbSess(),q=sbQ().length;
-  if(on)return [
-    h("p",{class:"note",text:"✅ Partage activé"+(s&&s.email?" ("+s.email+")":"")+". Tes scans et disques enregistrés (texte uniquement, jamais les photos) sont copiés dans la base globale de l'application."+(q?" "+q+" en attente d'envoi.":"")}),
-    h("p",{class:"note"},link("privacy.html","Politique de confidentialité ↗")),
-    h("button",{class:"btn sec",onclick:sbWithdraw,text:"Retirer mon consentement"}),
-    h("button",{class:"btn sec",onclick:sbDelete,text:"Supprimer mon compte et mes données"}),
-    S.sbErr?h("p",{class:"note",text:S.sbErr}):null];
-  const cb=h("input",{type:"checkbox",id:"agree",onchange:e=>{S.agree=e.target.checked;render();}});if(S.agree)cb.checked=true;
-  setTimeout(()=>{if(S.agree&&S.tab==="set")sbMount();},0);
-  return [
-    h("p",{class:"note",text:"Ta collection reste dans TON Google Sheet. Si tu le souhaites, une copie de tes scans et de tes disques enregistrés (artiste, titre, label, référence, prix… sans photo) peut aussi être envoyée dans la base globale de l'application, liée à ton compte Google. Tu peux retirer ton accord ou tout supprimer à tout moment."}),
-    h("label",{style:"display:flex;gap:10px;align-items:flex-start;margin:10px 0"},cb,h("span",null,"J'accepte ce partage (",link("privacy.html","politique de confidentialité"),")")),
+    h("div",{class:"stats"},h("div",{class:"stat"},h("b",{text:saved.length}),h("span",{text:"disques"})),h("div",{class:"stat"},h("b",{text:P.length}),h("span",{text:"avec prix"})),
+      h("div",{class:"stat"},h("b",{text:fmt(sum(0))}),h("span",{text:"total médiane"})),h("div",{class:"stat"},h("b",{text:P.length?(sum(0)/P.length).toFixed(2)+" €":"—"}),h("span",{text:"médiane moyenne / disque"}))),
+    h("p",{class:"note",text:"Totaux sur les "+P.length+" disques chiffrés ; les autres ne sont pas comptés."}),
+    h("div",{style:"display:flex;gap:8px;margin:8px 0"},kb("saved","Collection ("+saved.length+")"),kb("scan","Recherches ("+nC+")")),
+    search,k==="saved"?h("button",{class:"btn sec",onclick:()=>{S.todo=!S.todo;render();},text:S.todo?"Voir tout":"Voir les "+todo+" à enrichir"}):null,items,
+    h("button",{class:"btn sec",style:"margin-top:10px",onclick:()=>exportCsv(all),text:"⬇ Exporter ma collection (CSV)"}))];}
+function vLogin(){
+  const cb=h("input",{type:"checkbox",id:"agree",onchange:e=>{S.agree=e.target.checked;LS("vs_agree",S.agree?"1":"");render();}});if(S.agree)cb.checked=true;
+  setTimeout(()=>{if(S.agree)sbMount();},0);
+  return [head("Music Smart Scan"),h("main",null,
+    h("p",{class:"note",text:"Scanne tes vinyles, CD et cassettes, retrouve ta collection partout et partage tes disques. Connecte-toi avec Google : ta collection est enregistrée sur ton compte et personne d'autre que toi (et l'administrateur de l'application) ne peut la voir."}),
+    h("label",{style:"display:flex;gap:10px;align-items:flex-start;margin:14px 0"},cb,h("span",null,"J'accepte que mes scans, mes disques et mes photos d'étiquettes soient enregistrés sur mon compte (",link("privacy.html","politique de confidentialité"),")")),
     S.agree?h("div",{id:"gsi",style:"margin:10px 0"}):null,
+    S.sbErr?h("p",{class:"note",text:S.sbErr}):null)];}
+function vShare(){
+  const s=sbSess(),q=sbQ().length;
+  return [
+    h("p",{class:"note",text:"Connecté"+(s&&s.email?" : "+s.email:"")+"."+(q?" "+q+" recherche(s) en attente d'envoi.":"")}),
+    h("p",{class:"note"},link("privacy.html","Politique de confidentialité ↗")),
+    h("button",{class:"btn sec",onclick:sbLogout,text:"Se déconnecter"}),
+    h("button",{class:"btn sec",onclick:sbDelete,text:"Supprimer mon compte et mes données"}),
     S.sbErr?h("p",{class:"note",text:S.sbErr}):null];}
 function vSet(){
   const f=(l,k,ph,type)=>{const i=h("input",{type:type||"text",placeholder:ph});i.value=LS(k);i.addEventListener("input",()=>LS(k,i.value.trim()));return h("div",null,h("label",{class:"f",text:l}),i);};
@@ -546,10 +488,7 @@ function vSet(){
    h("h2",{text:"Reconnaissance des étiquettes"}),
    f("Clé API Gemini (gratuite)","vs_gkey","AIza…","password"),
    h("p",{class:"note"},"Crée ta clé gratuite sur ",link("https://aistudio.google.com/apikey","Google AI Studio ↗"),", copie-la ici : elle sert à lire les photos d'étiquettes (vinyles, CD, cassettes) et reste uniquement sur ce téléphone."),
-   h("h2",{text:"Ma collection"}),
-   h("p",{class:"note",text:"Tes disques sont enregistrés dans un Google Sheet créé automatiquement dans TON Google Drive lors de ton premier enregistrement. L'app n'a accès qu'aux fichiers qu'elle crée, jamais au reste de ton Drive."}),
-   SHEET_ID?h("div",null,link(sheetUrl(),"Ouvrir mon Google Sheet ↗")):null,
-   h("h2",{text:"Base communautaire (facultatif)"}),
+   h("h2",{text:"Mon compte"}),
    ...vShare(),
    h("details",{style:"margin-top:14px"},h("summary",{text:"Avancé"}),
      f("ID client Google (OAuth, type Web) — optionnel","vs_gclient",DEFAULT_GCLIENT||"xxxx.apps.googleusercontent.com"),
@@ -557,6 +496,7 @@ function vSet(){
 function render(){
   const app=$("#app");app.replaceChildren();
   let parts;
+  if(!sbOn()){app.append(...vLogin());window.scrollTo(0,0);return;}
   if(S.tab==="set")parts=vSet();
   else if(S.tab==="coll")parts=vColl();
   else if(S.tab==="adm"&&S.isAdmin)parts=vAdm();

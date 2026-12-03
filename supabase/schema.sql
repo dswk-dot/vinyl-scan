@@ -115,3 +115,21 @@ grant execute on function public.is_admin() to authenticated;
 -- 7) Te nommer super admin (À FAIRE APRÈS ta première connexion à l'app) --
 -- Remplace l'adresse par ton adresse Google, puis exécute SEULEMENT cette ligne :
 -- insert into public.admins (user_id) select id from auth.users where email = 'TON_ADRESSE@gmail.com';
+
+-- 8) Ajouts (collection 100 % Supabase) --------------------------------
+alter table public.scans add column if not exists photo_path text;
+drop policy if exists "scans : modification" on public.scans;
+create policy "scans : modification" on public.scans for update to authenticated
+  using (user_id = auth.uid()) with check (user_id = auth.uid());
+-- Photos : bucket privé, un dossier par utilisateur
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('photos','photos',false,2097152,array['image/jpeg']) on conflict (id) do nothing;
+drop policy if exists "photos : insertion" on storage.objects;
+drop policy if exists "photos : lecture" on storage.objects;
+drop policy if exists "photos : suppression" on storage.objects;
+create policy "photos : insertion" on storage.objects for insert to authenticated
+  with check (bucket_id='photos' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "photos : lecture" on storage.objects for select to authenticated
+  using (bucket_id='photos' and ((storage.foldername(name))[1] = auth.uid()::text or public.is_admin()));
+create policy "photos : suppression" on storage.objects for delete to authenticated
+  using (bucket_id='photos' and ((storage.foldername(name))[1] = auth.uid()::text or public.is_admin()));
