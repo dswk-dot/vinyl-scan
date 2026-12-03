@@ -120,6 +120,61 @@ function gToken(){return new Promise((ok,ko)=>{
   const c=google.accounts.oauth2.initTokenClient({client_id:cid,scope:"https://www.googleapis.com/auth/drive.file",callback:r=>{if(r.error)return ko(new Error("Connexion Google refusée : "+r.error));TOK=r.access_token;TOKEXP=Date.now()+(r.expires_in||3600)*1000;ok(TOK);},error_callback:e=>ko(new Error("Connexion Google impossible : "+(e&&e.type||"erreur")))});
   c.requestAccessToken({prompt:TOK?"":"consent"});});}
 async function gfetch(url,opt){const t=await gToken();opt=opt||{};opt.headers=Object.assign({Authorization:"Bearer "+t},opt.headers||{});const r=await fetch(url,opt);if(!r.ok){let m="";try{m=(await r.json()).error.message}catch(e){}throw new Error("Google "+r.status+" : "+m);}return r.json();}
+/* ---------- base globale (Supabase) : réplique des scans et disques enregistrés, uniquement avec consentement ---------- */
+const SB_URL="https://gcnsutwmudebjsoztehk.supabase.co",SB_KEY="sb_publishable_zBRLw3m2CZVpVHfHFO46gw_hug4q77h",PRIV_VERSION="2026-12"; /* clé publique par conception : la sécurité est assurée par les règles RLS */
+const sbH=t=>({apikey:SB_KEY,"content-type":"application/json",Authorization:"Bearer "+(t||SB_KEY)});
+const sbSess=()=>{try{return JSON.parse(LS("vs_sb")||"null")}catch(e){return null}};
+const sbQ=()=>{try{return JSON.parse(LS("vs_q")||"[]")}catch(e){return[]}};
+const sbOn=()=>LS("vs_consent")==="1"&&!!sbSess();
+function sbStore(j,prev){const s={access_token:j.access_token,refresh_token:j.refresh_token,exp:Date.now()+(j.expires_in||3600)*1000,uid:(j.user&&j.user.id)||(prev&&prev.uid),email:(j.user&&j.user.email)||(prev&&prev.email)};LS("vs_sb",JSON.stringify(s));return s;}
+async function sbToken(){
+  const s=sbSess();if(!s)return null;if(Date.now()<s.exp-60000)return s.access_token;
+  const r=await fetch(SB_URL+"/auth/v1/token?grant_type=refresh_token",{method:"POST",headers:sbH(),body:JSON.stringify({refresh_token:s.refresh_token})});
+  if(r.status>=400&&r.status<500){LS("vs_sb","");return null;}
+  if(!r.ok)throw new Error("sb");
+  return sbStore(await r.json(),s).access_token;}
+let sbBusy=false;
+async function sbFlush(){
+  if(sbBusy||!sbOn())return;sbBusy=true;
+  try{const q=sbQ();if(!q.length)return;const t=await sbToken();if(!t)return;
+    const r=await fetch(SB_URL+"/rest/v1/scans",{method:"POST",headers:Object.assign(sbH(t),{Prefer:"return=minimal"}),body:JSON.stringify(q)});
+    if(r.ok||(r.status>=400&&r.status<500&&r.status!==401&&r.status!==429))LS("vs_q","[]");
+  }catch(e){}finally{sbBusy=false;}}
+/* envoi silencieux : n'interrompt jamais l'app, aucune photo n'est envoyée */
+function sbSend(kind,r,extra){
+  try{if(!sbOn())return;const n=v=>(v==null||v==="")?null:String(v).slice(0,500);
+    const q=sbQ();q.push({kind,artist:n(r.artist),title:n(r.title),label:n(r.label),catno:n(r.catno),country:n(r.country),year:n(r.year),format:n(r.format),mixes:n(r.mixes),barcode:n(r.barcode),confidence:n(r.conf||r.confidence),extra:extra||null});
+    LS("vs_q",JSON.stringify(q.slice(-200)));sbFlush();}catch(e){}}
+const sha256hex=async s=>[...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s)))].map(b=>b.toString(16).padStart(2,"0")).join("");
+async function sbOnCred(resp,raw){
+  try{
+    const r=await fetch(SB_URL+"/auth/v1/token?grant_type=id_token",{method:"POST",headers:sbH(),body:JSON.stringify({provider:"google",id_token:resp.credential,nonce:raw})});
+    if(!r.ok){let m="";try{const j=await r.json();m=j.msg||j.error_description||""}catch(e){}throw new Error(m||("Erreur "+r.status));}
+    const s=sbStore(await r.json());
+    const p=await fetch(SB_URL+"/rest/v1/profiles?id=eq."+s.uid,{method:"PATCH",headers:Object.assign(sbH(s.access_token),{Prefer:"return=minimal"}),body:JSON.stringify({consent_at:new Date().toISOString(),consent_version:PRIV_VERSION})});
+    if(!p.ok)throw new Error("Consentement non enregistré ("+p.status+")");
+    LS("vs_consent","1");S.sbErr="";sbFlush();
+  }catch(e){LS("vs_sb","");S.sbErr="Connexion impossible : "+((e&&e.message)||e);}
+  render();}
+async function sbMount(){
+  const el=$("#gsi");if(!el)return;
+  const cid=LS("vs_gclient")||DEFAULT_GCLIENT;
+  if(!cid){el.textContent="ID client Google manquant (Réglages > Avancé).";return;}
+  if(!window.google||!google.accounts||!google.accounts.id){el.textContent="Service Google non chargé (connexion internet ?).";return;}
+  const raw=crypto.getRandomValues(new Uint32Array(4)).join("-");
+  google.accounts.id.initialize({client_id:cid,nonce:await sha256hex(raw),callback:r=>sbOnCred(r,raw),ux_mode:"popup"});
+  google.accounts.id.renderButton(el,{theme:"filled_black",size:"large",text:"signin_with",shape:"pill"});}
+async function sbWithdraw(){
+  try{const t=await sbToken(),s=sbSess();if(t&&s)await fetch(SB_URL+"/rest/v1/profiles?id=eq."+s.uid,{method:"PATCH",headers:Object.assign(sbH(t),{Prefer:"return=minimal"}),body:JSON.stringify({consent_at:null,consent_version:null})});}catch(e){}
+  LS("vs_consent","");LS("vs_sb","");LS("vs_q","[]");S.agree=false;S.sbErr="";render();}
+async function sbDelete(){
+  if(!confirm("Supprimer définitivement ton compte et toutes tes données dans la base globale ? Ton Google Sheet personnel n'est pas touché."))return;
+  try{const t=await sbToken();if(!t)throw new Error("Session expirée : reconnecte-toi puis réessaie.");
+    const r=await fetch(SB_URL+"/rest/v1/rpc/delete_my_account",{method:"POST",headers:sbH(t),body:"{}"});
+    if(!r.ok)throw new Error("Erreur "+r.status);
+    LS("vs_consent","");LS("vs_sb","");LS("vs_q","[]");S.agree=false;S.sbErr="";alert("Compte et données supprimés.");
+  }catch(e){S.sbErr="Suppression impossible : "+((e&&e.message)||e);}
+  render();}
 let SHEETP=null;
 function ensureSheet(){
   if(SHEETP)return SHEETP;
@@ -175,6 +230,7 @@ async function identify(){
     S.step=3;render();
     const arr=v=>Array.isArray(v)?v:(v==null||v===""?[]:[v]);
     S.cands=arr(JSON.parse(m[0]).candidates).filter(c=>c&&(c.artist||c.title)).map(c=>({...c,how_to_tell:arr(c.how_to_tell).map(String),tracks:arr(c.tracks).map(t=>typeof t==="object"&&t?t:{title:String(t)})}));
+    if(S.cands[0])sbSend("scan",S.cands[0],{fmt:S.fmt,candidates:S.cands.length});
     S.view="results";render();
   }catch(e){S.err=(e&&e.message)||String(e);S.view="scan";render();}
 }
@@ -236,7 +292,8 @@ async function save(){
     const url=(up&&up.webViewLink)||"";
     S.saveMsg="Écriture dans Google Sheets…";render();
     await writeRow(row,buildRow(r,n,url));
-    S.saved={n,row,url,todo:buildRow(r,n,url)[16]};S.coll=null;S.dupOk=false;S.dups=[];S.view="done";render();
+    S.saved={n,row,url,todo:buildRow(r,n,url)[16]};
+    sbSend("saved",r,{n,med:r2(toEur(r.med,r.cur)),min:r2(toEur(r.min,r.cur)),max:r2(toEur(r.max,r.cur)),ident:r.ident,statut:S.saved.todo,discogs:r.discogs||null,pressing:r.pressing||null,notes:r.notes||null});S.coll=null;S.dupOk=false;S.dups=[];S.view="done";render();
   }catch(e){S.err=(e&&e.message)||String(e);S.view="detail";render();}
 }
 function vDup(){
@@ -374,6 +431,21 @@ function vColl(){
     h("div",null,link(sheetUrl(),"Ouvrir le Google Sheet ↗")))];
 }
 
+function vShare(){
+  const on=sbOn(),s=sbSess(),q=sbQ().length;
+  if(on)return [
+    h("p",{class:"note",text:"✅ Partage activé"+(s&&s.email?" ("+s.email+")":"")+". Tes scans et disques enregistrés (texte uniquement, jamais les photos) sont copiés dans la base globale de l'application."+(q?" "+q+" en attente d'envoi.":"")}),
+    h("p",{class:"note"},link("privacy.html","Politique de confidentialité ↗")),
+    h("button",{class:"btn sec",onclick:sbWithdraw,text:"Retirer mon consentement"}),
+    h("button",{class:"btn sec",onclick:sbDelete,text:"Supprimer mon compte et mes données"}),
+    S.sbErr?h("p",{class:"note",text:S.sbErr}):null];
+  const cb=h("input",{type:"checkbox",id:"agree",onchange:e=>{S.agree=e.target.checked;render();}});if(S.agree)cb.checked=true;
+  setTimeout(()=>{if(S.agree&&S.tab==="set")sbMount();},0);
+  return [
+    h("p",{class:"note",text:"Ta collection reste dans TON Google Sheet. Si tu le souhaites, une copie de tes scans et de tes disques enregistrés (artiste, titre, label, référence, prix… sans photo) peut aussi être envoyée dans la base globale de l'application, liée à ton compte Google. Tu peux retirer ton accord ou tout supprimer à tout moment."}),
+    h("label",{style:"display:flex;gap:10px;align-items:flex-start;margin:10px 0"},cb,h("span",null,"J'accepte ce partage (",link("privacy.html","politique de confidentialité"),")")),
+    S.agree?h("div",{id:"gsi",style:"margin:10px 0"}):null,
+    S.sbErr?h("p",{class:"note",text:S.sbErr}):null];}
 function vSet(){
   const f=(l,k,ph,type)=>{const i=h("input",{type:type||"text",placeholder:ph});i.value=LS(k);i.addEventListener("input",()=>LS(k,i.value.trim()));return h("div",null,h("label",{class:"f",text:l}),i);};
   return [head("Réglages"),h("main",null,
@@ -383,6 +455,8 @@ function vSet(){
    h("h2",{text:"Ma collection"}),
    h("p",{class:"note",text:"Tes disques sont enregistrés dans un Google Sheet créé automatiquement dans TON Google Drive lors de ton premier enregistrement. L'app n'a accès qu'aux fichiers qu'elle crée, jamais au reste de ton Drive."}),
    SHEET_ID?h("div",null,link(sheetUrl(),"Ouvrir mon Google Sheet ↗")):null,
+   h("h2",{text:"Base communautaire (facultatif)"}),
+   ...vShare(),
    h("details",{style:"margin-top:14px"},h("summary",{text:"Avancé"}),
      f("ID client Google (OAuth, type Web) — optionnel","vs_gclient",DEFAULT_GCLIENT||"xxxx.apps.googleusercontent.com"),
      f("Modèle Gemini (optionnel)","vs_model","gemini-3-flash-preview")))];}
