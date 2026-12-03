@@ -467,7 +467,39 @@ function openShared(){
     const r=newRec({artist:o.a,title:o.t,label:o.l,mixes:o.m,barcode:o.b,format:/cassette/i.test((o.y||"")+(o.l||""))?"Cassette":/\bcd\b/i.test((o.y||"")+(o.l||""))?"CD":'12"',notes:"Reçu par partage"+(o.y?" ("+o.y+")":"")});r.discogs=o.d||"";
     S.file=null;S.rec=r;S.cands=[];S.tab="scan";S.view="detail";
   }catch(e){}}
-function vColl(){
+/* ---------- collection stockée dans Supabase (mes scans et mes disques enregistrés) ---------- */
+async function loadSb(){
+  if(S.sbLoading)return;S.sbLoading=true;S.sbRowsErr="";
+  try{const t=await sbToken(),s=sbSess();if(!t||!s)throw new Error("Session expirée : reconnecte-toi dans Réglages.");
+    const r=await fetch(SB_URL+"/rest/v1/scans?select=*&user_id=eq."+s.uid+"&order=created_at.desc&limit=1000",{headers:sbH(t)});
+    if(!r.ok)throw new Error("Erreur "+r.status);S.sbRows=await r.json();
+  }catch(e){S.sbRowsErr=(e&&e.message)||String(e);}
+  S.sbLoading=false;render();}
+function vSb(){
+  const left=null;
+  if(!sbOn())return [head("Collection"),h("main",null,h("p",{class:"note",text:"Active le partage dans Réglages (« Base communautaire ») pour voir ici tes scans et tes disques enregistrés dans la base globale."}))];
+  if(S.sbRows===undefined&&!S.sbRowsErr){if(!S.sbLoading)loadSb();return [head("Collection"),h("main",null,h("div",{class:"banner"},"✦ Lecture de ta base…"),h("div",{class:"bar"},h("i")))];}
+  if(S.sbRowsErr)return [head("Collection"),h("main",null,h("div",{class:"err",text:S.sbRowsErr}),h("button",{class:"btn sec",onclick:()=>{S.sbRows=undefined;S.sbRowsErr="";S.sbLoading=false;render();},text:"Réessayer"}))];
+  const all=S.sbRows,k=S.sbKind||"saved",qq=(S.q||"").trim().toLowerCase();
+  const nS=all.filter(x=>x.kind==="saved").length,nC=all.filter(x=>x.kind==="scan").length;
+  const list=all.filter(x=>x.kind===k&&(!qq||[x.artist,x.title,x.label,x.catno].join(" ").toLowerCase().includes(qq)));
+  const eur=v=>v==null||v===""?"":(typeof v==="number"?v+" €":String(v));
+  const items=list.slice(0,150).map(x=>{const e=x.extra||{},o=S.open===x.id,med=eur(e.mediane!=null?e.mediane:e.med);
+    return h("div",{class:"ci",onclick:()=>{S.open=o?null:x.id;render();}},
+      h("div",{class:"t",text:(e.n?"#"+e.n+" ":"")+(x.artist||"?")+" – "+(x.title||"?")}),
+      h("div",{class:"s",text:[x.label,x.catno,x.format].filter(Boolean).join(" · ")}),
+      h("div",{class:"p"},med?"Médiane "+med:h("span",{class:"todo",text:k==="scan"?"Recherche":"Prix à trouver"}),"  · "+new Date(x.created_at).toLocaleDateString("fr-FR")),
+      o?h("div",null,h("pre",{text:"Mixes : "+(x.mixes||"")+"\nCode-barres : "+(x.barcode||"")+"\nConfiance : "+(x.confidence||"")+(e.audio?"\nAudio : "+e.audio:"")+(e.remarques_prix||e.notes?"\nRemarques : "+(e.remarques_prix||e.notes):"")+(e.pressing?"\nPressage : "+e.pressing:"")}),
+        h("div",{style:"margin-top:6px"},/^https:\/\//.test(e.discogs||"")?link(e.discogs,"Discogs ↗"):null),
+        h("button",{class:"btn sec",style:"margin-top:8px",onclick:ev=>{ev.stopPropagation();shareDisc({a:x.artist,t:x.title,l:[x.label,x.catno].filter(Boolean).join(" – "),y:x.format,m:x.mixes,b:x.barcode,d:e.discogs});},text:"📤 Partager ce disque"})):null);});
+  const search=h("input",{type:"search",placeholder:"Rechercher artiste, titre, label…"});search.value=S.q;search.addEventListener("input",()=>{S.q=search.value;const p=search.selectionStart;render();const n=document.querySelector("input[type=search]");if(n){n.focus();n.setSelectionRange(p,p);}});
+  const kb=(v,l)=>h("button",{class:"pill",style:k===v?"border-color:#f5c542;color:#f5c542":"",onclick:()=>{S.sbKind=v;render();},text:l});
+  return [head("Collection",null,h("button",{class:"right",onclick:()=>{S.sbRows=undefined;S.sbLoading=false;render();},text:"↻"})),h("main",null,
+    h("div",{style:"display:flex;gap:8px;margin-bottom:8px"},kb("saved","Enregistrés ("+nS+")"),kb("scan","Scans ("+nC+")")),
+    h("p",{class:"note",text:"Ce que tu as envoyé dans la base globale (texte uniquement, sans photos)."}),search,items)];}
+function collTabs(){const b=(v,l)=>h("button",{class:"pill",style:(S.src||"sheet")===v?"border-color:#f5c542;color:#f5c542":"",onclick:()=>{S.src=v;S.open=null;render();},text:l});return h("div",{style:"display:flex;gap:8px;margin-bottom:10px"},b("sheet","Google Sheet"),b("sb","Base globale (Supabase)"));}
+function vColl(){const parts=S.src==="sb"?vSb():vSheet();const m=parts.find(x=>x&&x.tagName==="MAIN");if(m)m.prepend(collTabs());return parts;}
+function vSheet(){
   if(S.coll===null&&!S.collErr){if(!S.collLoading)loadColl();return [head("Collection"),h("main",null,h("div",{class:"banner"},"✦ Lecture du Google Sheet…"),h("div",{class:"bar"},h("i")))];}
   if(S.collErr)return [head("Collection"),h("main",null,h("div",{class:"err",text:S.collErr}),h("button",{class:"btn sec",onclick:loadColl,text:"Réessayer"}))];
   const rows=S.coll.filter(r=>r&&r.length);
