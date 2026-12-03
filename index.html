@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="theme-color" content="#0a0e18"><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><script src="https://accounts.google.com/gsi/client" async defer></script>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Vinyl Smart Scan – Collection</title>
+<title>Music Smart Scan – Collection</title>
 <style>
 :root{--bg:#0a0e18;--card:#111827;--card2:#0f1521;--line:#1f2937;--gold:#d4b25a;--gold2:#b8943c;--text:#f3f4f6;--mut:#9ca3af;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -83,7 +83,7 @@ nav button.on{color:var(--gold)}nav b{display:block;font-size:20px;font-weight:4
 "use strict";
 const $=s=>document.querySelector(s);
 /* Chaque utilisateur a son propre Google Sheet, créé dans SON Drive à la première utilisation. */
-const TAB="Disques", SHEET_NAME="Ma collection de vinyles (Vinyl Smart Scan)";
+const TAB="Disques", SHEET_NAME="Ma collection musicale (Music Smart Scan)", OLD_SHEET_NAME="Ma collection de vinyles (Vinyl Smart Scan)";
 const DEFAULT_GCLIENT="877665488915-ntvkcb5go0530c93shp0hjev7cj9flt5.apps.googleusercontent.com"; /* ID client Google de l'app (public) : à renseigner pour que les utilisateurs n'aient rien à configurer */
 let SHEET_ID=(()=>{try{return localStorage.getItem("vs_sheet")||""}catch(e){return ""}})();
 const sheetUrl=()=>SHEET_ID?"https://docs.google.com/spreadsheets/d/"+SHEET_ID+"/edit":"https://drive.google.com/drive/my-drive";
@@ -185,7 +185,7 @@ function ensureSheet(){
       catch(e){if(!/Google (404|403)/.test(e.message))throw e;SHEET_ID="";LS("vs_sheet","");}
     }
     /* autre appareil / données locales effacées : on retrouve le Sheet créé par l'app dans le Drive */
-    const q=encodeURIComponent("name='"+SHEET_NAME+"' and mimeType='application/vnd.google-apps.spreadsheet' and trashed=false");
+    const q=encodeURIComponent("(name='"+SHEET_NAME+"' or name='"+OLD_SHEET_NAME+"') and mimeType='application/vnd.google-apps.spreadsheet' and trashed=false");
     const l=await gfetch("https://www.googleapis.com/drive/v3/files?q="+q+"&orderBy=createdTime&pageSize=5&fields=files(id)");
     if(l.files&&l.files.length)SHEET_ID=l.files[0].id;
     else{
@@ -211,7 +211,9 @@ async function shrink(f,max,q){const i=await loadImg(f),s=Math.min(1,max/Math.ma
 function b64(blob){return new Promise((ok,ko)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(",")[1]);r.onerror=ko;r.readAsDataURL(blob);});}
 
 /* ---------- identification (Claude vision) ---------- */
-const PROMPT=f=>`Tu es expert en disques ${f==="CD"?"CD":"vinyles"} de musique électronique. La photo montre l'étiquette (macaron) d'un disque. Lis uniquement ce qui est visible : artiste, titre, label, numéro de catalogue, faces et mixes avec durées, code-barres, année (©/℗), pays, mentions (promo, white label, test pressing…).
+const SUPPORT={Vinyl:{n:"vinyles",d:"l'étiquette (macaron) d'un disque vinyle",ph:"le macaron (étiquette) du disque",fmt:'12"'},CD:{n:"CD",d:"un CD : disque, livret, dos ou tranche du boîtier",ph:"le CD (disque, dos ou tranche du boîtier)",fmt:"CD"},Cassette:{n:"cassettes audio",d:"une cassette audio : étiquette de la cassette, tranche ou dos de la jaquette (J-card)",ph:"la cassette (étiquette, tranche ou dos de la jaquette)",fmt:"Cassette"}};
+const sup=f=>SUPPORT[f]||SUPPORT.Vinyl;
+const PROMPT=f=>`Tu es expert en ${sup(f).n} de musique. La photo montre ${sup(f).d}. Lis uniquement ce qui est visible : artiste, titre, label, numéro de catalogue, faces et mixes avec durées, code-barres, année (©/℗), pays, mentions (promo, white label, test pressing…).
 Réponds par un JSON strict, sans texte autour :
 {"candidates":[{"artist":"","title":"","label":"","catno":"","country":"","year":"","format":"","side_visible":"","tracks":[{"pos":"A1","title":"","duration":""}],"barcode":"","confidence":"strong|likely|uncertain","how_to_tell":["indice court pour distinguer ce pressage d'un autre"],"notes":""}]}
 Règles : 1 à 3 candidats (pressages plausibles différents, le plus probable en premier). N'invente aucun numéro de catalogue absent de l'étiquette (laisse "" si illisible). Ne donne AUCUN prix ni lien. confidence=strong seulement si artiste, titre et réf. sont lisibles. Réponds en français pour how_to_tell et notes.`;
@@ -239,7 +241,7 @@ async function identify(){
 function newRec(c){
   c=c||{};
   const tr=(c.tracks||[]).map(t=>[t.pos,t.title].filter(Boolean).join(" ")+(t.duration?" ("+t.duration+")":"")).join(", ");
-  return {artist:c.artist||"",title:c.title||"",label:c.label||"",catno:c.catno||"",country:c.country||"",year:c.year||"",format:c.format||(S.fmt==="CD"?"CD":'12"'),mixes:tr,barcode:c.barcode||"",conf:c.confidence||"manual",notes:[c.notes,(c.how_to_tell||[]).join(" ; ")].filter(Boolean).join(" | "),
+  return {artist:c.artist||"",title:c.title||"",label:c.label||"",catno:c.catno||"",country:c.country||"",year:c.year||"",format:c.format||sup(S.fmt).fmt,mixes:tr,barcode:c.barcode||"",conf:c.confidence||"manual",notes:[c.notes,(c.how_to_tell||[]).join(" ; ")].filter(Boolean).join(" | "),
     sources:SOURCES.map(s=>({n:s[0],url:"",st:""})),ident:"À vérifier",cur:"EUR",med:"",min:"",max:"",last:"",ask:"",remP:"",discogs:"",pressing:""};
 }
 const q=r=>encodeURIComponent((r.artist+" "+r.title).trim());
@@ -258,6 +260,7 @@ function buildRow(r,n,photoUrl){
 }
 /* ---------- détection de doublons ---------- */
 const nz=s=>String(s||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase().replace(/&/g," and ").replace(/\b(feat|ft|featuring|vs|pres)\b\.?/g," ").replace(/[^a-z0-9]+/g,"");
+const kind=s=>/cassette|\btape\b|\bk7\b|\bmc\b/i.test(String(s||''))?'K':/\bcd/i.test(String(s||''))?'C':'V';
 const hit=(a,b)=>a.length>=3&&b.length>=3&&(a===b||a.includes(b)||b.includes(a));
 function findDups(r,rows){
   const art=nz(r.artist),tit=nz(r.title),cat=nz(r.catno),bar=String(r.barcode||"").replace(/\D/g,"");
@@ -268,7 +271,7 @@ function findDups(r,rows){
     const why=[];
     if(bar.length>=8&&[3,15,19].some(k=>String(c(k)).replace(/\s+/g,"").includes(bar)))why.push("même code-barres");
     if(cat.length>=4&&[3,15].some(k=>nz(c(k)).includes(cat)))why.push("même n° de catalogue ("+r.catno+")");
-    if(hit(art,nz(c(1)))&&hit(tit,nz(c(2))))why.push("même artiste et même titre");
+    if(hit(art,nz(c(1)))&&hit(tit,nz(c(2)))&&kind(r.format)===kind(c(3)))why.push("même artiste et même titre");
     if(why.length)out.push({n:c(0),row:i+2,artist:c(1),title:c(2),ref:c(3),why,strong:why.some(w=>w!=="même artiste et même titre")});
   });
   return out.sort((a,b)=>b.strong-a.strong);
@@ -287,7 +290,7 @@ async function save(){
     const n=(nums.length?Math.max(...nums):0)+1,row=col.length+1;
     S.saveMsg="Envoi de la photo sur Drive…";render();
     const blob=await shrink(S.file,1800,0.85);
-    const title=("Macaron "+n+" - "+r.artist+" - "+r.title+".jpg").replace(/[\/\\:*?"<>|]/g,"");
+    const title=("Photo "+n+" - "+r.artist+" - "+r.title+".jpg").replace(/[\/\\:*?"<>|]/g,"");
     const up=await driveUpload(title,blob);
     const url=(up&&up.webViewLink)||"";
     S.saveMsg="Écriture dans Google Sheets…";render();
@@ -319,11 +322,11 @@ function back(fn){return h("button",{class:"iconbtn",onclick:fn,"aria-label":"Re
 function pickFile(capture){const i=h("input",{type:"file",accept:"image/*",style:"display:none"});if(capture)i.setAttribute("capture","environment");i.addEventListener("change",()=>{const f=i.files&&i.files[0];if(f){S.file=f;if(S.preview)URL.revokeObjectURL(S.preview);S.preview=URL.createObjectURL(f);identify();}});document.body.append(i);i.click();setTimeout(()=>i.remove(),60000);}
 
 function vScan(){
-  const vf=h("div",{class:"vf"},S.preview?h("img",{src:S.preview,alt:"Dernière photo"}):h("div",{class:"ph",text:"Prends en photo le macaron (étiquette) du disque"}),
+  const vf=h("div",{class:"vf"},S.preview?h("img",{src:S.preview,alt:"Dernière photo"}):h("div",{class:"ph",text:"Prends en photo "+sup(S.fmt).ph}),
     h("div",{class:"hint"},"Vise le n° de catalogue, l'étiquette ou le code-barres",h("small",{text:"Lumière uniforme, texte net"})));
   const sh=h("button",{class:"shutter","aria-label":"Prendre une photo",onclick:()=>pickFile(true)});sh.innerHTML=CAM;
-  return [head("Smart Scan",null,h("button",{class:"pill",onclick:()=>{S.fmt=S.fmt==="Vinyl"?"CD":"Vinyl";render();},text:"⇄ "+S.fmt})),
-    h("main",null,S.err?h("div",{class:"err",text:S.err}):null,vf,sh,h("button",{class:"btn sec",onclick:()=>pickFile(false),text:"Choisir une photo de la galerie"}),
+  return [head("Smart Scan"),
+    h("main",null,h("div",{style:"display:flex;gap:8px;justify-content:center;margin-bottom:10px"},...[["Vinyl","Vinyle"],["CD","CD"],["Cassette","Cassette"]].map(([k,l])=>h("button",{class:"pill",style:S.fmt===k?"border-color:#f5c542;color:#f5c542":"",onclick:()=>{S.fmt=k;render();},text:l}))),S.err?h("div",{class:"err",text:S.err}):null,vf,sh,h("button",{class:"btn sec",onclick:()=>pickFile(false),text:"Choisir une photo de la galerie"}),
       h("button",{class:"btn sec",onclick:()=>{S.file=null;S.rec=newRec();S.view="detail";render();},text:"Saisir un disque à la main"}),
       h("p",{class:"note",text:"L'identification lit l'étiquette. Audio et prix se complètent à l'étape suivante, puis tout est enregistré dans ton Google Sheet."}))];
 }
@@ -478,7 +481,7 @@ function vSet(){
   return [head("Réglages"),h("main",null,
    h("h2",{text:"Reconnaissance des étiquettes"}),
    f("Clé API Gemini (gratuite)","vs_gkey","AIza…","password"),
-   h("p",{class:"note"},"Crée ta clé gratuite sur ",link("https://aistudio.google.com/apikey","Google AI Studio ↗"),", copie-la ici : elle sert à lire les photos de macarons et reste uniquement sur ce téléphone."),
+   h("p",{class:"note"},"Crée ta clé gratuite sur ",link("https://aistudio.google.com/apikey","Google AI Studio ↗"),", copie-la ici : elle sert à lire les photos d'étiquettes (vinyles, CD, cassettes) et reste uniquement sur ce téléphone."),
    h("h2",{text:"Ma collection"}),
    h("p",{class:"note",text:"Tes disques sont enregistrés dans un Google Sheet créé automatiquement dans TON Google Drive lors de ton premier enregistrement. L'app n'a accès qu'aux fichiers qu'elle crée, jamais au reste de ton Drive."}),
    SHEET_ID?h("div",null,link(sheetUrl(),"Ouvrir mon Google Sheet ↗")):null,
