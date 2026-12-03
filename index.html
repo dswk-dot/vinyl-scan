@@ -213,9 +213,10 @@ function b64(blob){return new Promise((ok,ko)=>{const r=new FileReader();r.onloa
 /* ---------- identification (Claude vision) ---------- */
 const SUPPORT={Vinyl:{n:"vinyles",d:"l'étiquette (macaron) d'un disque vinyle",ph:"le macaron (étiquette) du disque",fmt:'12"'},CD:{n:"CD",d:"un CD : disque, livret, dos ou tranche du boîtier",ph:"le CD (disque, dos ou tranche du boîtier)",fmt:"CD"},Cassette:{n:"cassettes audio",d:"une cassette audio : étiquette de la cassette, tranche ou dos de la jaquette (J-card)",ph:"la cassette (étiquette, tranche ou dos de la jaquette)",fmt:"Cassette"}};
 const sup=f=>SUPPORT[f]||SUPPORT.Vinyl;
-const PROMPT=f=>`Tu es expert en ${sup(f).n} de musique. La photo montre ${sup(f).d}. Lis uniquement ce qui est visible : artiste, titre, label, numéro de catalogue, faces et mixes avec durées, code-barres, année (©/℗), pays, mentions (promo, white label, test pressing…).
+const supKey=s=>/cass|tape|k7/i.test(String(s||''))?'Cassette':/^cd|compact/i.test(String(s||''))?'CD':'Vinyl';
+const PROMPT=f=>`Tu es expert en supports musicaux physiques : vinyles, CD et cassettes audio. La photo montre l'un de ces supports : étiquette (macaron) d'un vinyle, CD (disque, livret, dos ou tranche du boîtier) ou cassette (étiquette, tranche ou dos de la jaquette). Détermine d'abord de quel support il s'agit. Lis uniquement ce qui est visible : artiste, titre, label, numéro de catalogue, faces et mixes avec durées, code-barres, année (©/℗), pays, mentions (promo, white label, test pressing…).
 Réponds par un JSON strict, sans texte autour :
-{"candidates":[{"artist":"","title":"","label":"","catno":"","country":"","year":"","format":"","side_visible":"","tracks":[{"pos":"A1","title":"","duration":""}],"barcode":"","confidence":"strong|likely|uncertain","how_to_tell":["indice court pour distinguer ce pressage d'un autre"],"notes":""}]}
+{"candidates":[{"artist":"","title":"","label":"","catno":"","country":"","year":"","support":"vinyl|cd|cassette","format":"","side_visible":"","tracks":[{"pos":"A1","title":"","duration":""}],"barcode":"","confidence":"strong|likely|uncertain","how_to_tell":["indice court pour distinguer ce pressage d'un autre"],"notes":""}]}
 Règles : 1 à 3 candidats (pressages plausibles différents, le plus probable en premier). N'invente aucun numéro de catalogue absent de l'étiquette (laisse "" si illisible). Ne donne AUCUN prix ni lien. confidence=strong seulement si artiste, titre et réf. sont lisibles. Réponds en français pour how_to_tell et notes.`;
 async function identify(){
   S.view="identify";S.step=1;S.err="";S.cands=[];S.dupOk=false;S.dups=[];render();
@@ -232,6 +233,7 @@ async function identify(){
     S.step=3;render();
     const arr=v=>Array.isArray(v)?v:(v==null||v===""?[]:[v]);
     S.cands=arr(JSON.parse(m[0]).candidates).filter(c=>c&&(c.artist||c.title)).map(c=>({...c,how_to_tell:arr(c.how_to_tell).map(String),tracks:arr(c.tracks).map(t=>typeof t==="object"&&t?t:{title:String(t)})}));
+    if(S.cands[0])S.fmt=supKey(S.cands[0].support||S.cands[0].format);
     if(S.cands[0])sbSend("scan",S.cands[0],{fmt:S.fmt,candidates:S.cands.length});
     S.view="results";render();
   }catch(e){S.err=(e&&e.message)||String(e);S.view="scan";render();}
@@ -241,7 +243,7 @@ async function identify(){
 function newRec(c){
   c=c||{};
   const tr=(c.tracks||[]).map(t=>[t.pos,t.title].filter(Boolean).join(" ")+(t.duration?" ("+t.duration+")":"")).join(", ");
-  return {artist:c.artist||"",title:c.title||"",label:c.label||"",catno:c.catno||"",country:c.country||"",year:c.year||"",format:c.format||sup(S.fmt).fmt,mixes:tr,barcode:c.barcode||"",conf:c.confidence||"manual",notes:[c.notes,(c.how_to_tell||[]).join(" ; ")].filter(Boolean).join(" | "),
+  return {artist:c.artist||"",title:c.title||"",label:c.label||"",catno:c.catno||"",country:c.country||"",year:c.year||"",format:c.format||sup(c.support?supKey(c.support):S.fmt).fmt,mixes:tr,barcode:c.barcode||"",conf:c.confidence||"manual",notes:[c.notes,(c.how_to_tell||[]).join(" ; ")].filter(Boolean).join(" | "),
     sources:SOURCES.map(s=>({n:s[0],url:"",st:""})),ident:"À vérifier",cur:"EUR",med:"",min:"",max:"",last:"",ask:"",remP:"",discogs:"",pressing:""};
 }
 const q=r=>encodeURIComponent((r.artist+" "+r.title).trim());
@@ -260,7 +262,6 @@ function buildRow(r,n,photoUrl){
 }
 /* ---------- détection de doublons ---------- */
 const nz=s=>String(s||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase().replace(/&/g," and ").replace(/\b(feat|ft|featuring|vs|pres)\b\.?/g," ").replace(/[^a-z0-9]+/g,"");
-const kind=s=>/cassette|\btape\b|\bk7\b|\bmc\b/i.test(String(s||''))?'K':/\bcd/i.test(String(s||''))?'C':'V';
 const hit=(a,b)=>a.length>=3&&b.length>=3&&(a===b||a.includes(b)||b.includes(a));
 function findDups(r,rows){
   const art=nz(r.artist),tit=nz(r.title),cat=nz(r.catno),bar=String(r.barcode||"").replace(/\D/g,"");
@@ -271,7 +272,7 @@ function findDups(r,rows){
     const why=[];
     if(bar.length>=8&&[3,15,19].some(k=>String(c(k)).replace(/\s+/g,"").includes(bar)))why.push("même code-barres");
     if(cat.length>=4&&[3,15].some(k=>nz(c(k)).includes(cat)))why.push("même n° de catalogue ("+r.catno+")");
-    if(hit(art,nz(c(1)))&&hit(tit,nz(c(2)))&&kind(r.format)===kind(c(3)))why.push("même artiste et même titre");
+    if(hit(art,nz(c(1)))&&hit(tit,nz(c(2))))why.push("même artiste et même titre");
     if(why.length)out.push({n:c(0),row:i+2,artist:c(1),title:c(2),ref:c(3),why,strong:why.some(w=>w!=="même artiste et même titre")});
   });
   return out.sort((a,b)=>b.strong-a.strong);
@@ -322,11 +323,11 @@ function back(fn){return h("button",{class:"iconbtn",onclick:fn,"aria-label":"Re
 function pickFile(capture){const i=h("input",{type:"file",accept:"image/*",style:"display:none"});if(capture)i.setAttribute("capture","environment");i.addEventListener("change",()=>{const f=i.files&&i.files[0];if(f){S.file=f;if(S.preview)URL.revokeObjectURL(S.preview);S.preview=URL.createObjectURL(f);identify();}});document.body.append(i);i.click();setTimeout(()=>i.remove(),60000);}
 
 function vScan(){
-  const vf=h("div",{class:"vf"},S.preview?h("img",{src:S.preview,alt:"Dernière photo"}):h("div",{class:"ph",text:"Prends en photo "+sup(S.fmt).ph}),
+  const vf=h("div",{class:"vf"},S.preview?h("img",{src:S.preview,alt:"Dernière photo"}):h("div",{class:"ph",text:"Prends en photo l'étiquette du vinyle, le CD ou la cassette"}),
     h("div",{class:"hint"},"Vise le n° de catalogue, l'étiquette ou le code-barres",h("small",{text:"Lumière uniforme, texte net"})));
   const sh=h("button",{class:"shutter","aria-label":"Prendre une photo",onclick:()=>pickFile(true)});sh.innerHTML=CAM;
   return [head("Smart Scan"),
-    h("main",null,h("div",{style:"display:flex;gap:8px;justify-content:center;margin-bottom:10px"},...[["Vinyl","Vinyle"],["CD","CD"],["Cassette","Cassette"]].map(([k,l])=>h("button",{class:"pill",style:S.fmt===k?"border-color:#f5c542;color:#f5c542":"",onclick:()=>{S.fmt=k;render();},text:l}))),S.err?h("div",{class:"err",text:S.err}):null,vf,sh,h("button",{class:"btn sec",onclick:()=>pickFile(false),text:"Choisir une photo de la galerie"}),
+    h("main",null,S.err?h("div",{class:"err",text:S.err}):null,vf,sh,h("button",{class:"btn sec",onclick:()=>pickFile(false),text:"Choisir une photo de la galerie"}),
       h("button",{class:"btn sec",onclick:()=>{S.file=null;S.rec=newRec();S.view="detail";render();},text:"Saisir un disque à la main"}),
       h("p",{class:"note",text:"L'identification lit l'étiquette. Audio et prix se complètent à l'étape suivante, puis tout est enregistré dans ton Google Sheet."}))];
 }
