@@ -289,11 +289,12 @@ async function save(){
     const col=await readSheet("A:A");
     const nums=col.slice(1).map(x=>parseInt(x[0],10)).filter(Number.isFinite);
     const n=(nums.length?Math.max(...nums):0)+1,row=col.length+1;
-    S.saveMsg="Envoi de la photo sur Drive…";render();
-    const blob=await shrink(S.file,1800,0.85);
-    const title=("Photo "+n+" - "+r.artist+" - "+r.title+".jpg").replace(/[\/\\:*?"<>|]/g,"");
-    const up=await driveUpload(title,blob);
-    const url=(up&&up.webViewLink)||"";
+    let url="";
+    if(S.file){S.saveMsg="Envoi de la photo sur Drive…";render();
+      const blob=await shrink(S.file,1800,0.85);
+      const title=("Photo "+n+" - "+r.artist+" - "+r.title+".jpg").replace(/[\/\\:*?"<>|]/g,"");
+      const up=await driveUpload(title,blob);
+      url=(up&&up.webViewLink)||"";}
     S.saveMsg="Écriture dans Google Sheets…";render();
     await writeRow(row,buildRow(r,n,url));
     S.saved={n,row,url,todo:buildRow(r,n,url)[16]};
@@ -404,7 +405,7 @@ function vSaving(){return [head("Enregistrement"),h("main",null,h("div",{class:"
 function vDone(){const d=S.saved;return [head("Enregistré"),h("main",null,
   h("div",{class:"okbox"},"Disque n° "+d.n+" ajouté en ligne "+d.row+" du tableau.",h("br"),"Statut : "+d.todo+(d.todo==="À enrichir"?" (audio ou prix à compléter)":"")),
   d.url?h("div",null,"Photo : ",link(d.url,"voir sur Drive ↗")):null,h("div",null,link(sheetUrl(),"Ouvrir le Google Sheet ↗")),
-  h("button",{class:"btn",onclick:()=>{S.view="scan";S.rec=null;S.saved=null;S.cands=[];render();},text:"📷 Scan suivant"}))];}
+  h("button",{class:"btn sec",onclick:()=>shareDisc(shObjRec(S.rec||{})),text:"📤 Partager ce disque"}),h("button",{class:"btn",onclick:()=>{S.view="scan";S.rec=null;S.saved=null;S.cands=[];render();},text:"📷 Scan suivant"}))];}
 
 /* ---------- collection ---------- */
 const num=v=>{const n=parseFloat(String(v==null?"":v).replace(/[^\d,.\-]/g,"").replace(",","."));return isFinite(n)?n:null;};
@@ -436,6 +437,36 @@ function vAdm(){
     h("p",{class:"note",text:"Les "+a.rows.length+" lignes les plus récentes."}),si,
     h("button",{class:"btn sec",onclick:admLoad,text:"Actualiser"}),
     ...rows.slice(0,200).map(x=>h("div",{class:"item"},h("b",{text:(x.artist||"?")+" — "+(x.title||"?")}),h("div",{class:"note",text:(x.kind==="saved"?"💾 ":"🔍 ")+x.email+" · "+new Date(x.created_at).toLocaleString("fr-FR")+(x.catno?" · "+x.catno:"")})))) ];}
+/* ---------- partage d'un disque (feuille de partage du téléphone, WhatsApp, e-mail…) ---------- */
+const b64u=s=>btoa(unescape(encodeURIComponent(s))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+const unb64u=s=>decodeURIComponent(escape(atob(s.replace(/-/g,"+").replace(/_/g,"/"))));
+const shObjRec=r=>({a:r.artist,t:r.title,l:[r.label,r.catno].filter(Boolean).join(" – "),y:[r.country,r.year,r.format].filter(Boolean).join(", "),m:r.mixes,b:r.barcode,d:r.discogs});
+const shObjRow=r=>({a:r[1],t:r[2],l:r[3],m:r[4],b:r[19],d:r[14]});
+function shareData(o){
+  const c=v=>String(v||"").slice(0,400),d={a:c(o.a),t:c(o.t),l:c(o.l),y:c(o.y),m:c(o.m),b:c(o.b),d:/^https:\/\//.test(o.d||"")?String(o.d).slice(0,300):""};
+  const url=location.origin+location.pathname+"#d="+b64u(JSON.stringify(d));
+  const text="🎵 "+[d.a,d.t].filter(Boolean).join(" — ")+(d.l?"\n"+d.l:"")+(d.y?" ("+d.y+")":"")+(d.m?"\n"+d.m:"")+(d.b?"\nCode-barres : "+d.b:"")+(d.d?"\nDiscogs : "+d.d:"")+"\n\nAjoute-le à ta collection avec Music Smart Scan : "+url;
+  return {title:[d.a,d.t].filter(Boolean).join(" — ")||"Music Smart Scan",text,url};}
+async function shareDisc(o){
+  const s=shareData(o);
+  if(navigator.share){try{await navigator.share({title:s.title,text:s.text});return;}catch(e){if(e&&e.name==="AbortError")return;}}
+  const close=()=>ov.remove();
+  const b=(l,fn)=>h("button",{class:"btn sec",onclick:fn,text:l});
+  const ov=h("div",{style:"position:fixed;inset:0;background:#000a;z-index:99;display:flex;align-items:flex-end",onclick:e=>{if(e.target===ov)close();}},
+    h("div",{style:"background:#161d2c;width:100%;padding:16px;border-radius:16px 16px 0 0;display:grid;gap:8px"},
+      h("b",{text:"Partager ce disque"}),
+      b("WhatsApp",()=>{window.open("https://wa.me/?text="+encodeURIComponent(s.text),"_blank","noopener");close();}),
+      b("E-mail",()=>{location.href="mailto:?subject="+encodeURIComponent(s.title)+"&body="+encodeURIComponent(s.text);close();}),
+      b("SMS",()=>{location.href="sms:?&body="+encodeURIComponent(s.text);close();}),
+      b("Copier le texte",async()=>{try{await navigator.clipboard.writeText(s.text);alert("Copié.");}catch(e){prompt("Copie ce texte :",s.text);}close();}),
+      b("Fermer",close)));
+  document.body.append(ov);}
+function openShared(){
+  try{const m=location.hash.match(/^#d=([\w-]+)/);if(!m)return;const o=JSON.parse(unb64u(m[1]));
+    history.replaceState(null,"",location.pathname+location.search);
+    const r=newRec({artist:o.a,title:o.t,label:o.l,mixes:o.m,barcode:o.b,format:/cassette/i.test((o.y||"")+(o.l||""))?"Cassette":/\bcd\b/i.test((o.y||"")+(o.l||""))?"CD":'12"',notes:"Reçu par partage"+(o.y?" ("+o.y+")":"")});r.discogs=o.d||"";
+    S.file=null;S.rec=r;S.cands=[];S.tab="scan";S.view="detail";
+  }catch(e){}}
 function vColl(){
   if(S.coll===null&&!S.collErr){loadColl();return [head("Collection"),h("main",null,h("div",{class:"banner"},"✦ Lecture du Google Sheet…"),h("div",{class:"bar"},h("i")))];}
   if(S.collErr)return [head("Collection"),h("main",null,h("div",{class:"err",text:S.collErr}),h("button",{class:"btn sec",onclick:loadColl,text:"Réessayer"}))];
@@ -451,7 +482,7 @@ function vColl(){
       h("div",{class:"t",text:"#"+r[0]+" "+(r[1]||"")+" – "+(r[2]||"")}),h("div",{class:"s",text:r[3]||""}),
       h("div",{class:"p"},num(r[8])!=null?"Médiane "+r[8]+(String(r[8]).includes("€")?"":" €")+(r[9]!==""&&r[9]!=null?" ("+r[9]+(String(r[9]).includes("€")?"":" €")+" – "+r[10]+(String(r[10]).includes("€")?"":" €")+")":"")+(r[11]?" · "+r[11]:""):h("span",{class:"todo",text:"Prix à trouver"}),r[16]==="À enrichir"?h("span",{class:"todo",text:"  · À enrichir"}):null),
       o?h("div",null,h("pre",{text:"Mixes : "+(r[4]||"")+"\nAudio : "+(r[5]||"")+"\nComplet/extrait : "+(r[6]||"")+"\nMix identique : "+(r[7]||"")+"\nPrix : "+(r[12]||"")+"\nPressage : "+(r[15]||"")}),
-        h("div",{style:"margin-top:6px"},/^https:\/\//.test(r[13]||"")?link(r[13],"Photo ↗"):null," ",/^https:\/\//.test(r[14]||"")?link(r[14],"Discogs ↗"):null)):null);});
+        h("div",{style:"margin-top:6px"},/^https:\/\//.test(r[13]||"")?link(r[13],"Photo ↗"):null," ",/^https:\/\//.test(r[14]||"")?link(r[14],"Discogs ↗"):null),h("button",{class:"btn sec",style:"margin-top:8px",onclick:e=>{e.stopPropagation();shareDisc(shObjRow(r));},text:"📤 Partager ce disque"})):null);});
   const search=h("input",{type:"search",placeholder:"Rechercher artiste, titre, label…"});search.value=S.q;search.addEventListener("input",()=>{S.q=search.value;const p=search.selectionStart;render();const n=document.querySelector("input[type=search]");if(n){n.focus();n.setSelectionRange(p,p);}});
   return [head("Collection",null,h("button",{class:"right",onclick:loadColl,text:"↻"})),h("main",null,
     h("div",{class:"stats"},h("div",{class:"stat"},h("b",{text:rows.length}),h("span",{text:"disques"})),h("div",{class:"stat"},h("b",{text:P.length}),h("span",{text:"avec prix"})),
@@ -503,7 +534,7 @@ function render(){
   app.append(h("nav",null,nb("scan","◉","Scan"),nb("coll","☰","Collection"),nb("set","⚙","Réglages"),S.isAdmin?nb("adm","★","Admin"):null));
   window.scrollTo(0,0);
 }
-render();sbCheckAdmin();
+openShared();render();sbCheckAdmin();
 if("serviceWorker"in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
 </script>
 </body>
