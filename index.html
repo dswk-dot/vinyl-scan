@@ -153,7 +153,7 @@ async function sbOnCred(resp,raw){
     const s=sbStore(await r.json());
     const p=await fetch(SB_URL+"/rest/v1/profiles?id=eq."+s.uid,{method:"PATCH",headers:Object.assign(sbH(s.access_token),{Prefer:"return=minimal"}),body:JSON.stringify({consent_at:new Date().toISOString(),consent_version:PRIV_VERSION})});
     if(!p.ok)throw new Error("Consentement non enregistré ("+p.status+")");
-    LS("vs_consent","1");S.sbErr="";sbFlush();
+    LS("vs_consent","1");S.sbErr="";S.isAdmin=undefined;sbFlush();
   }catch(e){LS("vs_sb","");S.sbErr="Connexion impossible : "+((e&&e.message)||e);}
   render();}
 async function sbMount(){
@@ -166,7 +166,7 @@ async function sbMount(){
   google.accounts.id.renderButton(el,{theme:"filled_black",size:"large",text:"signin_with",shape:"pill"});}
 async function sbWithdraw(){
   try{const t=await sbToken(),s=sbSess();if(t&&s)await fetch(SB_URL+"/rest/v1/profiles?id=eq."+s.uid,{method:"PATCH",headers:Object.assign(sbH(t),{Prefer:"return=minimal"}),body:JSON.stringify({consent_at:null,consent_version:null})});}catch(e){}
-  LS("vs_consent","");LS("vs_sb","");LS("vs_q","[]");S.agree=false;S.sbErr="";render();}
+  LS("vs_consent","");LS("vs_sb","");LS("vs_q","[]");S.agree=false;S.sbErr="";S.isAdmin=undefined;S.adm=null;if(S.tab==="adm")S.tab="set";render();}
 async function sbDelete(){
   if(!confirm("Supprimer définitivement ton compte et toutes tes données dans la base globale ? Ton Google Sheet personnel n'est pas touché."))return;
   try{const t=await sbToken();if(!t)throw new Error("Session expirée : reconnecte-toi puis réessaie.");
@@ -405,6 +405,33 @@ function vDone(){const d=S.saved;return [head("Enregistré"),h("main",null,
 /* ---------- collection ---------- */
 const num=v=>{const n=parseFloat(String(v==null?"":v).replace(/[^\d,.\-]/g,"").replace(",","."));return isFinite(n)?n:null;};
 async function loadColl(){S.collErr="";S.coll=null;render();try{S.coll=await readSheet("A2:T");}catch(e){S.collErr=(e&&e.message)||String(e);}render();}
+/* ---------- vue super admin : toute la base globale ---------- */
+async function admLoad(){
+  S.adm={loading:true};
+  try{const t=await sbToken();if(!t)throw new Error("Session expirée : reconnecte-toi dans Réglages.");
+    const g=async p=>{const r=await fetch(SB_URL+"/rest/v1/"+p,{headers:sbH(t)});if(!r.ok)throw new Error("Erreur "+r.status);return r.json();};
+    const [rows,prof]=await Promise.all([g("scans?select=id,user_id,created_at,kind,artist,title,label,catno,barcode,confidence&order=created_at.desc&limit=500"),g("profiles?select=id,email,created_at,consent_at")]);
+    const em={};prof.forEach(p=>em[p.id]=p.email||"?");
+    S.adm={rows:rows.map(x=>({...x,email:em[x.user_id]||"?"})),users:prof,filter:""};
+  }catch(e){S.adm={err:(e&&e.message)||String(e)};}
+  render();}
+async function sbCheckAdmin(){
+  if(!sbOn()||S.isAdmin!==undefined)return;S.isAdmin=false;
+  try{const t=await sbToken();if(!t)return;const r=await fetch(SB_URL+"/rest/v1/rpc/is_admin",{method:"POST",headers:sbH(t),body:"{}"});if(r.ok&&(await r.json())===true){S.isAdmin=true;render();}}catch(e){S.isAdmin=undefined;}}
+function vAdm(){
+  if(!S.adm)admLoad();
+  const a=S.adm||{loading:true};
+  if(a.loading)return [head("Admin"),h("main",null,h("p",{class:"note",text:"Chargement…"}))];
+  if(a.err)return [head("Admin"),h("main",null,h("p",{class:"note",text:a.err}),h("button",{class:"btn sec",onclick:admLoad,text:"Réessayer"}))];
+  const f=(a.filter||"").toLowerCase(),rows=a.rows.filter(x=>!f||[x.email,x.artist,x.title,x.label,x.catno,x.barcode].join(" ").toLowerCase().includes(f));
+  const si=h("input",{type:"search",placeholder:"Filtrer (utilisateur, artiste, titre, réf.)…"});si.value=a.filter||"";
+  si.addEventListener("change",()=>{a.filter=si.value;render();});
+  const cnt=k=>a.rows.filter(x=>x.kind===k).length;
+  return [head("Admin"),h("main",null,
+    h("div",{class:"stats"},h("div",{class:"stat"},h("b",{text:String(a.users.length)}),h("span",{text:"utilisateurs"})),h("div",{class:"stat"},h("b",{text:String(cnt("scan"))}),h("span",{text:"scans"})),h("div",{class:"stat"},h("b",{text:String(cnt("saved"))}),h("span",{text:"enregistrés"}))),
+    h("p",{class:"note",text:"Les "+a.rows.length+" lignes les plus récentes."}),si,
+    h("button",{class:"btn sec",onclick:admLoad,text:"Actualiser"}),
+    ...rows.slice(0,200).map(x=>h("div",{class:"item"},h("b",{text:(x.artist||"?")+" — "+(x.title||"?")}),h("div",{class:"note",text:(x.kind==="saved"?"💾 ":"🔍 ")+x.email+" · "+new Date(x.created_at).toLocaleString("fr-FR")+(x.catno?" · "+x.catno:"")})))) ];}
 function vColl(){
   if(S.coll===null&&!S.collErr){loadColl();return [head("Collection"),h("main",null,h("div",{class:"banner"},"✦ Lecture du Google Sheet…"),h("div",{class:"bar"},h("i")))];}
   if(S.collErr)return [head("Collection"),h("main",null,h("div",{class:"err",text:S.collErr}),h("button",{class:"btn sec",onclick:loadColl,text:"Réessayer"}))];
@@ -465,13 +492,14 @@ function render(){
   let parts;
   if(S.tab==="set")parts=vSet();
   else if(S.tab==="coll")parts=vColl();
+  else if(S.tab==="adm"&&S.isAdmin)parts=vAdm();
   else parts=({scan:vScan,identify:vIdentify,results:vResults,detail:vDetail,saving:vSaving,dup:vDup,done:vDone})[S.view]();
   app.append(...parts.filter(Boolean));
   const nb=(t,ic,l)=>h("button",{class:S.tab===t?"on":"",onclick:()=>{S.tab=t;render();}},h("b",{text:ic}),l);
-  app.append(h("nav",null,nb("scan","◉","Scan"),nb("coll","☰","Collection"),nb("set","⚙","Réglages")));
+  app.append(h("nav",null,nb("scan","◉","Scan"),nb("coll","☰","Collection"),nb("set","⚙","Réglages"),S.isAdmin?nb("adm","★","Admin"):null));
   window.scrollTo(0,0);
 }
-render();
+render();sbCheckAdmin();
 if("serviceWorker"in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
 </script>
 </body>
