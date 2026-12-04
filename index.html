@@ -176,13 +176,18 @@ const SUPPORT={Vinyl:{n:"vinyles",d:"l'étiquette (macaron) d'un disque vinyle",
 const sup=f=>SUPPORT[f]||SUPPORT.Vinyl;
 const supKey=s=>/cass|tape|k7/i.test(String(s||''))?'Cassette':/^cd|compact/i.test(String(s||''))?'CD':'Vinyl';
 /* ---------- couche IA : chaîne de fournisseurs gratuits (Gemini, Groq, Mistral, OpenRouter, Cerebras) ---------- */
-const APP_VER="2026-12-04-free1";
-const OAI={ /* API compatibles OpenAI : clé de l'utilisateur, modèles modifiables dans Réglages > Avancé */
+const APP_VER="2026-12-04-free2";
+const OAI={ /* API compatibles OpenAI : clé de l'utilisateur, modèles modifiables dans Réglages > Avancé. Modèle vide = fournisseur ignoré tant que tu n'en choisis pas un. */
   groq:{name:"Groq",url:"https://api.groq.com/openai/v1/chat/completions",vis:"meta-llama/llama-4-scout-17b-16e-instruct",txt:"llama-3.3-70b-versatile",get:"https://console.groq.com/keys"},
-  mistral:{name:"Mistral",url:"https://api.mistral.ai/v1/chat/completions",vis:"mistral-small-latest",txt:"mistral-small-latest",get:"https://console.mistral.ai/api-keys"},
+  cerebras:{name:"Cerebras",url:"https://api.cerebras.ai/v1/chat/completions",vis:"",txt:"llama-3.3-70b",get:"https://cloud.cerebras.ai"},
+  github:{name:"GitHub Models (jeton GitHub)",url:"https://models.github.ai/inference/chat/completions",vis:"openai/gpt-4.1",txt:"openai/gpt-4.1",get:"https://github.com/settings/personal-access-tokens"},
+  agnes:{name:"Agnes AI",url:"https://apihub.agnes-ai.com/v1/chat/completions",vis:"",txt:"",get:"https://apihub.agnes-ai.com"},
+  ollama:{name:"Ollama Cloud",url:"https://api.ollama.com/v1/chat/completions",vis:"",txt:"",get:"https://ollama.com/settings/keys"},
+  kilo:{name:"Kilo Code",url:"https://api.kilo.ai/api/gateway/chat/completions",vis:"",txt:"inclusionai/ling-3.0-flash:free",get:"https://kilo.ai"},
   openrouter:{name:"OpenRouter",url:"https://openrouter.ai/api/v1/chat/completions",vis:"meta-llama/llama-4-scout:free",txt:"meta-llama/llama-3.3-70b-instruct:free",get:"https://openrouter.ai/keys"},
-  cerebras:{name:"Cerebras",url:"https://api.cerebras.ai/v1/chat/completions",vis:"",txt:"llama-3.3-70b",get:"https://cloud.cerebras.ai"}};
-const AI_ORDER=["gemini","groq","mistral","openrouter","cerebras"];
+  mistral:{name:"Mistral (téléphone requis)",url:"https://api.mistral.ai/v1/chat/completions",vis:"mistral-small-latest",txt:"mistral-small-latest",get:"https://console.mistral.ai/api-keys"}};
+const AI_ORDER=["gemini","groq","cerebras","github","agnes","ollama","kilo","openrouter","mistral"];
+const aiModel=(id,img)=>LS("vs_m_"+id+(img?"v":"t"))||(img?OAI[id].vis:OAI[id].txt);
 const aiKeys=()=>AI_ORDER.filter(k=>LS(k==="gemini"?"vs_gkey":"vs_k_"+k));
 function aiCheck(){if(!aiKeys().length)throw new Error("Ajoute au moins une clé d'IA gratuite dans Réglages (Gemini, Groq, Mistral…).");}
 async function aiGemini(prompt,o){
@@ -194,8 +199,7 @@ async function aiGemini(prompt,o){
   if(!r.ok){let m="";try{m=(await r.json()).error.message}catch(e){}const e=new Error("Gemini "+r.status+" : "+m);e.status=r.status;throw e;}
   const j=await r.json();return ((((j.candidates||[])[0]||{}).content||{}).parts||[]).map(x=>x.text||"").join("");}
 async function aiOai(id,prompt,o){
-  const P=OAI[id],key=LS("vs_k_"+id),model=LS("vs_m_"+id+(o.img?"v":"t"))||(o.img?P.vis:P.txt);
-  if(!model)throw new Error(P.name+" : pas de modèle "+(o.img?"image":"texte"));
+  const P=OAI[id],key=LS("vs_k_"+id),model=aiModel(id,!!o.img);
   const content=o.img?[{type:"image_url",image_url:{url:"data:image/jpeg;base64,"+o.img}},{type:"text",text:prompt}]:prompt;
   const body={model,messages:[{role:"user",content}],temperature:o.temp};if(o.json)body.response_format={type:"json_object"};
   let r=await fetch(P.url,{method:"POST",headers:{"content-type":"application/json",Authorization:"Bearer "+key},body:JSON.stringify(body)});
@@ -203,12 +207,19 @@ async function aiOai(id,prompt,o){
   if(!r.ok){let m="";try{const j=await r.json();m=(j.error&&(j.error.message||j.error))||j.message||""}catch(e){}const e=new Error(P.name+" "+r.status+(m?" : "+(typeof m==="string"?m:JSON.stringify(m)):""));e.status=r.status;throw e;}
   const j=await r.json(),c=(((j.choices||[])[0]||{}).message||{}).content;
   return Array.isArray(c)?c.map(x=>x.text||"").join(""):String(c||"");}
+async function aiTest(){S.aiTest={};render();
+  for(const id of aiKeys()){let res;
+    try{const t0=Date.now();const t=id==="gemini"?await aiGemini("Réponds seulement OK",{temp:0}):(aiModel(id,false)?await aiOai(id,"Réponds seulement OK",{temp:0}):null);
+      res=t==null?"⚠️ choisis un modèle texte dans Avancé":"✅ marche ("+Math.round((Date.now()-t0)/100)/10+" s)";
+      if(t!=null&&id!=="gemini"&&aiModel(id,true)){try{await aiOai(id,"Que vois-tu ? (réponds en 3 mots)",{temp:0,img:"/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA="});res+=" · images ✅";}catch(e){res+=" · images ❌ "+((e&&e.message)||"").slice(0,90);}}
+    }catch(e){res="❌ "+(((e&&e.message)||String(e)).slice(0,140))+(e instanceof TypeError?" (navigateur bloqué ou hors ligne)":"");}
+    S.aiTest[id]=res;render();}}
 const NOWEB="\n\nIMPORTANT : tu n'as PAS accès au web dans ce mode. Ne donne AUCUN lien (tableau de liens vide) ; pour le BPM et la tonalité, mets null si tu n'es pas certain.";
 async function aiCall(prompt,o){
   o=o||{};const errs=[];let lastStatus=0;
   for(const id of AI_ORDER){
     if(!LS(id==="gemini"?"vs_gkey":"vs_k_"+id))continue;
-    if(o.img&&id!=="gemini"&&!(LS("vs_m_"+id+"v")||OAI[id].vis))continue; /* ce fournisseur ne lit pas les images */
+    if(id!=="gemini"&&!aiModel(id,!!o.img))continue; /* pas de modèle (image ou texte) pour ce fournisseur */
     if(S.aiLast&&S.aiLast.skip&&S.aiLast.skip[id]>Date.now())continue; /* quota épuisé il y a peu : on ne réessaie pas tout de suite */
     try{
       const txt=id==="gemini"?await aiGemini(prompt,o):await aiOai(id,(o.search?prompt+NOWEB:prompt),o);
@@ -630,14 +641,16 @@ function vSet(){
    h("p",{class:"note",text:"Ajoute une ou plusieurs clés gratuites. L'appli essaie les IA dans l'ordre et passe à la suivante dès qu'une est en panne ou sans quota. Les clés restent uniquement sur ce téléphone."}),
    f("Gemini (Google AI Studio) — seule IA avec recherche web","vs_gkey","AIza…","password"),
    h("p",{class:"note"},link("https://aistudio.google.com/apikey","Créer une clé Gemini ↗")),
-   ...AI_ORDER.filter(k=>k!=="gemini").flatMap(k=>[f(OAI[k].name+(k==="cerebras"?" (texte seulement)":""),"vs_k_"+k,"clé "+OAI[k].name,"password"),h("p",{class:"note"},link(OAI[k].get,"Créer une clé "+OAI[k].name+" ↗"))]),
+   ...AI_ORDER.filter(k=>k!=="gemini").flatMap(k=>[f(OAI[k].name,"vs_k_"+k,"clé","password"),h("p",{class:"note"},link(OAI[k].get,"Obtenir une clé ↗"))]),
+   h("button",{class:"btn sec",onclick:aiTest,text:"Tester mes clés"}),
+   ...Object.keys(S.aiTest||{}).map(k=>h("p",{class:"note",text:(k==="gemini"?"Gemini":OAI[k].name)+" : "+S.aiTest[k]})),
    h("p",{class:"note",text:"Version "+APP_VER+" · clés enregistrées : "+(aiKeys().map(k=>k==="gemini"?"Gemini":OAI[k].name).join(", ")||"aucune")}),
    h("h2",{text:"Mon compte"}),
    ...vShare(),
    h("details",{style:"margin-top:14px"},h("summary",{text:"Avancé"}),
      f("ID client Google (OAuth, type Web) — optionnel","vs_gclient",DEFAULT_GCLIENT||"xxxx.apps.googleusercontent.com"),
      f("Modèle Gemini (optionnel)","vs_model","gemini-3-flash-preview"),
-     ...Object.keys(OAI).flatMap(k=>[OAI[k].vis?f("Modèle image "+OAI[k].name,"vs_m_"+k+"v",OAI[k].vis):null,f("Modèle texte "+OAI[k].name,"vs_m_"+k+"t",OAI[k].txt)].filter(Boolean))))];}
+     ...Object.keys(OAI).flatMap(k=>[f("Modèle image "+OAI[k].name,"vs_m_"+k+"v",OAI[k].vis||"(vide = pas d'image)"),f("Modèle texte "+OAI[k].name,"vs_m_"+k+"t",OAI[k].txt||"à renseigner")])))];}
 function render(){
   const app=$("#app");app.replaceChildren();
   let parts;
