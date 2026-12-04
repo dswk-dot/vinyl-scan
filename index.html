@@ -175,6 +175,43 @@ function b64(blob){return new Promise((ok,ko)=>{const r=new FileReader();r.onloa
 const SUPPORT={Vinyl:{n:"vinyles",d:"l'étiquette (macaron) d'un disque vinyle",ph:"le macaron (étiquette) du disque",fmt:'12"'},CD:{n:"CD",d:"un CD : disque, livret, dos ou tranche du boîtier",ph:"le CD (disque, dos ou tranche du boîtier)",fmt:"CD"},Cassette:{n:"cassettes audio",d:"une cassette audio : étiquette de la cassette, tranche ou dos de la jaquette (J-card)",ph:"la cassette (étiquette, tranche ou dos de la jaquette)",fmt:"Cassette"}};
 const sup=f=>SUPPORT[f]||SUPPORT.Vinyl;
 const supKey=s=>/cass|tape|k7/i.test(String(s||''))?'Cassette':/^cd|compact/i.test(String(s||''))?'CD':'Vinyl';
+/* ---------- couche IA : Gemini direct ou Eden AI (bascule automatique entre modèles) ---------- */
+const EDEN_URL="https://api.edenai.run/v3/chat/completions",EDEN_DEF_MODEL="vertex/gemini-flash-latest",EDEN_DEF_FB="openai/gpt-latest, anthropic/claude-sonnet-latest";
+const aiProv=()=>{const p=LS("vs_prov");return p==="gemini"||p==="eden"?p:(LS("vs_edenkey")?"eden":"gemini");};
+function aiCheck(){if(aiProv()==="eden"?!LS("vs_edenkey"):!LS("vs_gkey"))throw new Error("Renseigne ta clé "+(aiProv()==="eden"?"Eden AI":"Gemini")+" dans Réglages.");}
+async function aiGemini(prompt,o){
+  const key=LS("vs_gkey");if(!key)throw new Error("Renseigne ta clé Gemini dans Réglages.");
+  const model=LS("vs_model")||"gemini-3-flash-preview",parts=[];
+  if(o.img)parts.push({inline_data:{mime_type:"image/jpeg",data:o.img}});parts.push({text:prompt});
+  const gc={temperature:o.temp};if(o.json)gc.responseMimeType="application/json";
+  const body={contents:[{parts}],generationConfig:gc};if(o.search)body.tools=[{google_search:{}}];
+  const r=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",{method:"POST",headers:{"content-type":"application/json","x-goog-api-key":key},body:JSON.stringify(body)});
+  if(!r.ok){let m="";try{m=(await r.json()).error.message}catch(e){}const e=new Error("Gemini "+r.status+" : "+m);e.status=r.status;throw e;}
+  const j=await r.json();return ((((j.candidates||[])[0]||{}).content||{}).parts||[]).map(x=>x.text||"").join("");}
+async function edenPost(body,key){
+  const hdr={"content-type":"application/json"};
+  try{return await fetch(EDEN_URL,{method:"POST",headers:{...hdr,Authorization:"Bearer "+key},body:JSON.stringify(body)});}
+  catch(e){ /* navigateur bloqué (CORS) ou réseau : on passe par le relais Supabase, réservé aux utilisateurs connectés */
+    const t=await sbToken();if(!t)throw new Error("Eden AI injoignable depuis le navigateur : connecte-toi pour utiliser le relais.");
+    return await fetch(SB_URL+"/functions/v1/eden-proxy",{method:"POST",headers:{...sbH(t),"x-eden-key":key},body:JSON.stringify(body)});}}
+async function aiEden(prompt,o){
+  const key=LS("vs_edenkey");if(!key)throw new Error("Renseigne ta clé Eden AI dans Réglages.");
+  const model=LS("vs_edenmodel")||EDEN_DEF_MODEL,fb=(LS("vs_edenfb")||EDEN_DEF_FB).split(",").map(x=>x.trim()).filter(Boolean);
+  const content=[];if(o.img)content.push({type:"image_url",image_url:{url:"data:image/jpeg;base64,"+o.img}});content.push({type:"text",text:prompt});
+  const body={model,messages:[{role:"user",content}],temperature:o.temp};if(fb.length)body.fallbacks=fb;
+  if(o.search)body.web_search=true;
+  let r=await edenPost(body,key);
+  if(!r.ok&&o.search&&r.status>=400&&r.status<500&&r.status!==401&&r.status!==402&&r.status!==429){delete body.web_search;r=await edenPost(body,key);} /* modèle sans recherche web : on réessaie sans */
+  if(!r.ok){let m="";try{const j=await r.json();m=(j.error&&j.error.message)||j.message||j.detail||""}catch(e){}const e=new Error("Eden AI "+r.status+(m?" : "+(typeof m==="string"?m:JSON.stringify(m)):""));e.status=r.status;throw e;}
+  const j=await r.json(),c=(((j.choices||[])[0]||{}).message||{}).content;
+  return Array.isArray(c)?c.map(x=>x.text||"").join(""):String(c||"");}
+async function aiCall(prompt,o){
+  o=o||{};
+  if(aiProv()==="eden")return aiEden(prompt,o);
+  try{return await aiGemini(prompt,o);}
+  catch(e){ /* quota Gemini épuisé : bascule automatique sur Eden AI si une clé est enregistrée */
+    if((e.status===429||/quota|RESOURCE_EXHAUSTED/i.test(e.message||""))&&LS("vs_edenkey"))return aiEden(prompt,o);
+    throw e;}}
 const PROMPT=f=>`Tu es expert en supports musicaux physiques : vinyles, CD et cassettes audio. La photo montre l'un de ces supports : étiquette (macaron) d'un vinyle, CD (disque, livret, dos ou tranche du boîtier) ou cassette (étiquette, tranche ou dos de la jaquette). Détermine d'abord de quel support il s'agit. Lis uniquement ce qui est visible : artiste, titre, label, numéro de catalogue, faces et mixes avec durées, code-barres, année (©/℗), pays, mentions (promo, white label, test pressing…).
 Réponds par un JSON strict, sans texte autour :
 {"candidates":[{"artist":"","title":"","label":"","catno":"","country":"","year":"","support":"vinyl|cd|cassette","format":"","side_visible":"","tracks":[{"pos":"A1","title":"","duration":""}],"barcode":"","confidence":"strong|likely|uncertain","how_to_tell":["indice court pour distinguer ce pressage d'un autre"],"notes":""}]}
@@ -182,14 +219,10 @@ Règles : 1 à 3 candidats (pressages plausibles différents, le plus probable e
 async function identify(){
   S.view="identify";S.step=1;S.err="";S.cands=[];S.dupOk=false;S.dups=[];render();
   try{
-    const key=LS("vs_gkey");if(!key)throw new Error("Renseigne ta clé Gemini dans Réglages.");
+    aiCheck();
     const blob=await shrink(S.file,1400,0.85),data=await b64(blob);
     S.step=2;render();
-    const model=LS("vs_model")||"gemini-3-flash-preview";
-    const r=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",{method:"POST",headers:{"content-type":"application/json","x-goog-api-key":key},
-      body:JSON.stringify({contents:[{parts:[{inline_data:{mime_type:"image/jpeg",data}},{text:PROMPT(S.fmt)}]}],generationConfig:{responseMimeType:"application/json",temperature:0.2}})});
-    if(!r.ok){let m="";try{m=(await r.json()).error.message}catch(e){}throw new Error("Gemini "+r.status+" : "+m);}
-    const j=await r.json(),txt=((((j.candidates||[])[0]||{}).content||{}).parts||[]).map(x=>x.text||"").join(""),m=txt.match(/\{[\s\S]*\}/);
+    const txt=await aiCall(PROMPT(S.fmt),{img:data,json:true,temp:0.2}),m=String(txt).match(/\{[\s\S]*\}/);
     if(!m)throw new Error("Réponse illisible.");
     S.step=3;render();
     const arr=v=>Array.isArray(v)?v:(v==null||v===""?[]:[v]);
@@ -227,13 +260,7 @@ function trackQueries(r){
 const SRC_HOST={YouTube:/youtube\.com|youtu\.be/,SoundCloud:/soundcloud\.com/,Bandcamp:/bandcamp\.com/,Spotify:/spotify\.com/,Deezer:/deezer\.com/,"Apple Music":/music\.apple\.com/,Beatport:/beatport\.com/,Traxsource:/traxsource\.com/,Juno:/juno(download)?\.com|juno\.co\.uk/};
 async function ytCheck(u){try{const x=await fetch("https://www.youtube.com/oembed?format=json&url="+encodeURIComponent(u));if([400,401,404].includes(x.status))return {ok:false};if(!x.ok)return {ok:true};return {ok:true,title:(await x.json()).title||""};}catch(e){return {ok:true};}}
 const sleep=ms=>new Promise(o=>setTimeout(o,ms));
-async function gem(prompt,search){
-  const key=LS("vs_gkey");if(!key)throw new Error("Renseigne ta clé Gemini dans Réglages.");
-  const model=LS("vs_model")||"gemini-3-flash-preview",body={contents:[{parts:[{text:prompt}]}],generationConfig:{temperature:0.1}};
-  if(search)body.tools=[{google_search:{}}];
-  const r=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",{method:"POST",headers:{"content-type":"application/json","x-goog-api-key":key},body:JSON.stringify(body)});
-  if(!r.ok){let m="";try{m=(await r.json()).error.message}catch(e){}const e=new Error("Gemini "+r.status+" : "+m);e.status=r.status;throw e;}
-  const j=await r.json();return ((((j.candidates||[])[0]||{}).content||{}).parts||[]).map(x=>x.text||"").join("");}
+async function gem(prompt,search){return aiCall(prompt,{search:!!search,temp:0.1});}
 function parseJson(txt){const m=String(txt).match(/\{[\s\S]*\}/);if(!m)throw new Error("Réponse illisible.");return JSON.parse(m[0]);}
 const SEARCH_RULES=`Utilise la recherche Google, avec plusieurs requêtes par morceau : variantes d'orthographe, avec et sans le nom du mix, "official", "full", "12 inch", "vinyl rip", et les sites Beatport, Traxsource, Tunebat, Juno, Discogs, YouTube, SoundCloud, Bandcamp. Pour le BPM et la tonalité, ne donne que ce qui est publié par une source que tu as vue (Beatport, Traxsource, Tunebat, Juno, Discogs, SoundCloud…) ; si tu ne trouves pas, mets null : ne devine jamais.`;
 const FIND_PROMPT=(r,qs)=>`Tu aides un DJ/collectionneur à retrouver un disque (vinyle, CD ou cassette).
@@ -594,13 +621,20 @@ function vSet(){
   const f=(l,k,ph,type)=>{const i=h("input",{type:type||"text",placeholder:ph});i.value=LS(k);i.addEventListener("input",()=>LS(k,i.value.trim()));return h("div",null,h("label",{class:"f",text:l}),i);};
   return [head("Réglages"),h("main",null,
    h("h2",{text:"Reconnaissance des étiquettes"}),
-   f("Clé API Gemini (gratuite)","vs_gkey","AIza…","password"),
-   h("p",{class:"note"},"Crée ta clé gratuite sur ",link("https://aistudio.google.com/apikey","Google AI Studio ↗"),", copie-la ici : elle sert à lire les photos d'étiquettes (vinyles, CD, cassettes) et reste uniquement sur ce téléphone."),
+   (()=>{const sl=h("select",null,h("option",{value:"eden",text:"Eden AI (bascule auto entre plusieurs IA)"}),h("option",{value:"gemini",text:"Gemini (Google)"}));sl.value=aiProv();sl.addEventListener("change",()=>{LS("vs_prov",sl.value);render();});return h("div",null,h("label",{class:"f",text:"Fournisseur IA"}),sl);})(),
+   ...(aiProv()==="eden"?[f("Clé API Eden AI","vs_edenkey","clé Eden AI","password"),
+     h("p",{class:"note"},"Crée ta clé sur ",link("https://app.edenai.run","Eden AI ↗"),", copie-la ici : elle reste uniquement sur ce téléphone. Si un modèle est en panne ou sans quota, Eden AI passe tout seul au suivant."),
+     f("Clé Gemini de secours (optionnel)","vs_gkey","AIza…","password")]
+    :[f("Clé API Gemini (gratuite)","vs_gkey","AIza…","password"),
+     h("p",{class:"note"},"Crée ta clé gratuite sur ",link("https://aistudio.google.com/apikey","Google AI Studio ↗"),", copie-la ici : elle reste uniquement sur ce téléphone. Si le quota est épuisé et qu'une clé Eden AI est enregistrée, l'appli bascule dessus."),
+     f("Clé Eden AI de secours (optionnel)","vs_edenkey","clé Eden AI","password")]),
    h("h2",{text:"Mon compte"}),
    ...vShare(),
    h("details",{style:"margin-top:14px"},h("summary",{text:"Avancé"}),
      f("ID client Google (OAuth, type Web) — optionnel","vs_gclient",DEFAULT_GCLIENT||"xxxx.apps.googleusercontent.com"),
-     f("Modèle Gemini (optionnel)","vs_model","gemini-3-flash-preview")))];}
+     f("Modèle Gemini (optionnel)","vs_model","gemini-3-flash-preview"),
+     f("Modèle Eden AI (optionnel)","vs_edenmodel",EDEN_DEF_MODEL),
+     f("Modèles de secours Eden AI, séparés par des virgules (optionnel)","vs_edenfb",EDEN_DEF_FB)))];}
 function render(){
   const app=$("#app");app.replaceChildren();
   let parts;
