@@ -176,7 +176,7 @@ const SUPPORT={Vinyl:{n:"vinyles",d:"l'étiquette (macaron) d'un disque vinyle",
 const sup=f=>SUPPORT[f]||SUPPORT.Vinyl;
 const supKey=s=>/cass|tape|k7/i.test(String(s||''))?'Cassette':/^cd|compact/i.test(String(s||''))?'CD':'Vinyl';
 /* ---------- couche IA : Gemini direct ou Eden AI (bascule automatique entre modèles) ---------- */
-const EDEN_URL="https://api.edenai.run/v3/chat/completions",EDEN_DEF_MODEL="vertex/gemini-flash-latest",EDEN_DEF_FB="openai/gpt-latest, anthropic/claude-sonnet-latest";
+const APP_VER="2026-12-04-eden2",EDEN_URL="https://api.edenai.run/v3/chat/completions",EDEN_DEF_MODEL="vertex/gemini-flash-latest",EDEN_DEF_FB="openai/gpt-latest, anthropic/claude-sonnet-latest";
 const aiProv=()=>{const p=LS("vs_prov");return p==="gemini"||p==="eden"?p:(LS("vs_edenkey")?"eden":"gemini");};
 function aiCheck(){if(aiProv()==="eden"?!LS("vs_edenkey"):!LS("vs_gkey"))throw new Error("Renseigne ta clé "+(aiProv()==="eden"?"Eden AI":"Gemini")+" dans Réglages.");}
 async function aiGemini(prompt,o){
@@ -628,6 +628,7 @@ function vSet(){
     :[f("Clé API Gemini (gratuite)","vs_gkey","AIza…","password"),
      h("p",{class:"note"},"Crée ta clé gratuite sur ",link("https://aistudio.google.com/apikey","Google AI Studio ↗"),", copie-la ici : elle reste uniquement sur ce téléphone. Si le quota est épuisé et qu'une clé Eden AI est enregistrée, l'appli bascule dessus."),
      f("Clé Eden AI de secours (optionnel)","vs_edenkey","clé Eden AI","password")]),
+   h("p",{class:"note",text:"Version "+APP_VER+" · IA active : "+(aiProv()==="eden"?"Eden AI":"Gemini"+(LS("vs_edenkey")?" (secours Eden AI actif)":" (pas de secours : ajoute une clé Eden AI)"))}),
    h("h2",{text:"Mon compte"}),
    ...vShare(),
    h("details",{style:"margin-top:14px"},h("summary",{text:"Avancé"}),
