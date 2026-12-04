@@ -200,6 +200,96 @@ async function identify(){
   }catch(e){S.err=(e&&e.message)||String(e);S.view="scan";render();}
 }
 
+/* ---------- classification : roue de Camelot, BPM, genre, année (principe BeatsPerYear) ---------- */
+const PCN={C:0,D:2,E:4,F:5,G:7,A:9,B:11},NOTES=["C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"];
+const CAM_MIN={8:1,3:2,10:3,5:4,0:5,7:6,2:7,9:8,4:9,11:10,6:11,1:12},CAM_MAJ={11:1,6:2,1:3,8:4,3:5,10:6,5:7,0:8,7:9,2:10,9:11,4:12};
+function parseKey(s){
+  const m=String(s||"").trim().match(/^([A-Ga-g])\s*([#♯b♭]?)\s*[-\s]*([A-Za-zé]*)/);if(!m)return null;
+  let pc=PCN[m[1].toUpperCase()];if(m[2]==="#"||m[2]==="♯")pc=(pc+1)%12;else if(m[2]==="b"||m[2]==="♭")pc=(pc+11)%12;
+  const rest=m[3];let minor=null;
+  if(rest==="M"||/^(maj|major|majeur|dur)$/i.test(rest))minor=false;
+  else if(/^(m|min|minor|mineur|moll)$/i.test(rest))minor=true;
+  if(minor===null)return null;
+  return {camelot:(minor?CAM_MIN:CAM_MAJ)[pc]+(minor?"A":"B"),name:NOTES[pc]+(minor?" minor":" major")};}
+function camCompat(c){const m=String(c||"").match(/^(\d+)([AB])$/);if(!m)return[];const n=+m[1],L=m[2];return [c,(((n+10)%12)+1)+L,((n%12)+1)+L,n+(L==="A"?"B":"A")];}
+const FMT_NOISE=/\b(promo|white\s*label|test\s*pressing|vinyle?|vinyl|lp|ep|12|7|10|inch|pouces?|45|33|tours?|uk|us|italie|reprise)\b|["”″]/i;
+function cleanTitle(t){return String(t||"").replace(/\(([^)]*)\)/g,(m,a)=>FMT_NOISE.test(a)&&!/mix|dub|edit|version/i.test(a)?" ":" "+a+" ").replace(/\[[^\]]*\]/g," ").replace(/[“”"]/g,"").replace(/\s+/g," ").trim();}
+function cleanArtist(a){return String(a||"").replace(/\([^)]*\)/g," ").split(/\s*\/\s*/)[0].split(/\s(?:feat\.?|ft\.?|featuring|pres\.?)\s/i)[0].replace(/\s+/g," ").trim();}
+function mixNames(s){return String(s||"").split(/\s*\/\s*|\s*;\s*|\n/).map(x=>x.replace(/^[A-Za-z]{1,2}\d?\s*[:.\-–]\s*/,"").replace(/^[A-Z]{1,2}\d\s+/,"").replace(/\(?\b\d{1,2}:\d{2}\b\)?/g,"").replace(/\(?selon [^)]*\)?/gi,"").replace(/\s+/g," ").trim()).filter(x=>/[a-z]{3}/i.test(x));}
+function trackQueries(r){
+  const art=cleanArtist(r.artist),parts=cleanTitle(r.title).split(/\s*\/\s*/).filter(Boolean),out=[];
+  const add=(label,qq)=>{qq=qq.replace(/\s+/g," ").trim();if(qq&&!out.some(o=>o.q===qq))out.push({label,q:qq});};
+  add("Artiste + titre"+(parts.length>1?" (1er)":""),art+" "+(parts[0]||""));
+  parts.slice(1).forEach(p=>add(p,art+" "+p));
+  mixNames(r.mixes).forEach(m=>{if(/(mix|remix|rmx|edit|dub|version|vocal)/i.test(m)&&!/^(original|dub|instrumental)(\s*mix)?$/i.test(m)){const mm=m.replace(/\s*\(.*$/,"");add(mm,art+" "+(parts[0]||"")+" "+mm);}});
+  add("Titre seul",parts[0]||"");
+  return out.slice(0,7);}
+const SRC_HOST={YouTube:/youtube\.com|youtu\.be/,SoundCloud:/soundcloud\.com/,Bandcamp:/bandcamp\.com/,Spotify:/spotify\.com/,Deezer:/deezer\.com/,"Apple Music":/music\.apple\.com/,Beatport:/beatport\.com/,Traxsource:/traxsource\.com/,Juno:/juno(download)?\.com|juno\.co\.uk/};
+async function ytCheck(u){try{const x=await fetch("https://www.youtube.com/oembed?format=json&url="+encodeURIComponent(u));if([400,401,404].includes(x.status))return {ok:false};if(!x.ok)return {ok:true};return {ok:true,title:(await x.json()).title||""};}catch(e){return {ok:true};}}
+const sleep=ms=>new Promise(o=>setTimeout(o,ms));
+async function gem(prompt,search){
+  const key=LS("vs_gkey");if(!key)throw new Error("Renseigne ta clé Gemini dans Réglages.");
+  const model=LS("vs_model")||"gemini-3-flash-preview",body={contents:[{parts:[{text:prompt}]}],generationConfig:{temperature:0.1}};
+  if(search)body.tools=[{google_search:{}}];
+  const r=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",{method:"POST",headers:{"content-type":"application/json","x-goog-api-key":key},body:JSON.stringify(body)});
+  if(!r.ok){let m="";try{m=(await r.json()).error.message}catch(e){}const e=new Error("Gemini "+r.status+" : "+m);e.status=r.status;throw e;}
+  const j=await r.json();return ((((j.candidates||[])[0]||{}).content||{}).parts||[]).map(x=>x.text||"").join("");}
+function parseJson(txt){const m=String(txt).match(/\{[\s\S]*\}/);if(!m)throw new Error("Réponse illisible.");return JSON.parse(m[0]);}
+const SEARCH_RULES=`Utilise la recherche Google, avec plusieurs requêtes par morceau : variantes d'orthographe, avec et sans le nom du mix, "official", "full", "12 inch", "vinyl rip", et les sites Beatport, Traxsource, Tunebat, Juno, Discogs, YouTube, SoundCloud, Bandcamp. Pour le BPM et la tonalité, ne donne que ce qui est publié par une source que tu as vue (Beatport, Traxsource, Tunebat, Juno, Discogs, SoundCloud…) ; si tu ne trouves pas, mets null : ne devine jamais.`;
+const FIND_PROMPT=(r,qs)=>`Tu aides un DJ/collectionneur à retrouver un disque (vinyle, CD ou cassette).
+Artiste : ${r.artist||""} | Titre : ${r.title||""} | Label/Réf. : ${[r.label,r.catno].filter(Boolean).join(" ")} | Année : ${r.year||""} | Format : ${r.format||""}
+Mixes / faces : ${r.mixes||"(non lus)"}
+Requêtes de départ (nettoyées) : ${qs.map(o=>'"'+o.q+'"').join(" ; ")}
+${SEARCH_RULES}
+Cherche : 1) des liens d'écoute RÉELS vus dans tes résultats, pour chaque mix si possible (n'invente JAMAIS d'URL) ; 2) BPM et tonalité de chaque mix (ex. "A minor", "F# major") ; 3) genre / sous-genre, année de sortie, énergie de 1 (calme) à 10 (très intense) d'après le style.
+Réponds par un JSON strict, sans texte autour :
+{"sources":[{"name":"YouTube","url":"https://…","mix":"","state":"complet|extrait|inconnu"}],"tracks":[{"mix":"","bpm":null,"key":null,"source":""}],"genre":"","year":null,"energy":null,"discogs_url":null}`;
+const CLASS_PROMPT=x=>`Tu classes un disque pour un DJ (principe BeatsPerYear / roue de Camelot).
+Artiste : ${x.artist||""} | Titre : ${x.title||""} | Label/Réf. : ${[x.label,x.catno].filter(Boolean).join(" ")} | Année : ${x.release_year||x.year||""}
+Mixes : ${x.mixes||"(non lus)"}
+${SEARCH_RULES}
+Cherche pour chaque mix : BPM, tonalité ; puis genre / sous-genre, année de sortie, énergie de 1 à 10.
+JSON strict, sans texte autour :
+{"tracks":[{"mix":"","bpm":null,"key":null,"source":""}],"genre":"","year":null,"energy":null}`;
+function clsFromJson(j,row){
+  const tr=(Array.isArray(j.tracks)?j.tracks:[]).map(t=>{const bpm=parseFloat(String(t&&t.bpm).replace(",","."));const k=t&&t.key?parseKey(t.key):null;return {mix:String((t&&t.mix)||"").slice(0,120),bpm:bpm>=40&&bpm<=220?Math.round(bpm*10)/10:null,key:k?k.name:null,camelot:k?k.camelot:null,source:String((t&&t.source)||"").slice(0,120)};}).filter(t=>t.bpm||t.key);
+  const main=tr.find(t=>t.bpm&&t.camelot)||tr.find(t=>t.camelot)||tr.find(t=>t.bpm)||null;
+  const yr=parseInt(j.year,10),en=Math.round(+j.energy);
+  const o={bpm:main?main.bpm:null,musical_key:main?main.key:null,camelot:main?main.camelot:null,genre:j.genre?String(j.genre).slice(0,80):null,energy:en>=1&&en<=10?en:null,tracks_class:tr.length?tr:null,class_source:"gemini-search",class_confidence:main?(main.bpm&&main.camelot?"complete":"partielle"):"aucune",class_at:new Date().toISOString()};
+  if(!(row&&row.release_year)&&yr>=1900&&yr<=2100)o.release_year=yr;
+  return o;}
+function clsFromRec(r){
+  const k=parseKey(r.mkey),bpm=parseFloat(String(r.bpm||"").replace(",",".")),en=Math.round(+r.energy),y=String(r.year||"").match(/\b(19|20)\d\d\b/);
+  const has=r.bpm||r.mkey||r.genre||r.clsTracks;
+  return {bpm:bpm>=40&&bpm<=220?bpm:null,musical_key:k?k.name:(r.mkey||null),camelot:k?k.camelot:null,genre:r.genre||null,release_year:y?+y[0]:null,energy:en>=1&&en<=10?en:null,tracks_class:r.clsTracks||null,class_source:has?(r.clsSrc||"manuel"):null,class_confidence:r.clsConf||null,class_at:has?new Date().toISOString():null};}
+async function autoFind(){
+  const r=S.rec;S.autoBusy=true;S.err="";S.autoMsg="Recherche en cours (YouTube, SoundCloud, Beatport…), ça peut prendre 20 à 40 secondes…";render();
+  try{
+    const j=parseJson(await gem(FIND_PROMPT(r,trackQueries(r)),true));
+    let n=0,rej=0;const art=nz(cleanArtist(r.artist)),tit=nz(cleanTitle(r.title).split(/\s*\/\s*/)[0]);
+    for(const s of (Array.isArray(j.sources)?j.sources:[])){
+      const u=String((s&&s.url)||"").trim();if(!/^https:\/\//.test(u))continue;
+      const i=SOURCES.findIndex(x=>SRC_HOST[x[0]]&&SRC_HOST[x[0]].test(u));if(i<0||r.sources[i].url)continue;
+      if(i===0){const c=await ytCheck(u);if(!c.ok){rej++;continue;}if(c.title){const ty=nz(c.title);if(!(tit.length>=3&&ty.includes(tit))&&!(art.length>=3&&ty.includes(art))){rej++;continue;}}}
+      r.sources[i].url=u;r.sources[i].st=s.state==="complet"?"complet":s.state==="extrait"?"extrait":"";n++;}
+    if(/^https:\/\/www\.discogs\.com\//.test(j.discogs_url||"")&&!r.discogs)r.discogs=j.discogs_url;
+    const c=clsFromJson(j,{release_year:/\b(19|20)\d\d\b/.test(r.year||"")?1:0});
+    if(c.bpm&&!r.bpm)r.bpm=String(c.bpm);if(c.musical_key&&!r.mkey)r.mkey=c.musical_key;if(c.genre&&!r.genre)r.genre=c.genre;if(c.energy&&!r.energy)r.energy=String(c.energy);
+    if(c.release_year&&!r.year)r.year=String(c.release_year);
+    r.clsTracks=c.tracks_class;r.clsSrc=c.class_source;r.clsConf=c.class_confidence;
+    S.autoMsg="✓ "+n+" lien(s) d'écoute ajouté(s)"+(rej?" ("+rej+" écarté(s) car la vidéo ne correspondait pas)":"")+" · "+(c.camelot?"tonalité "+c.musical_key+" ("+c.camelot+")":"tonalité non trouvée")+(c.bpm?" · "+c.bpm+" BPM":" · BPM non trouvé")+". Vérifie avant d'enregistrer.";
+  }catch(e){S.err=(e&&e.message)||String(e);S.autoMsg="";}
+  S.autoBusy=false;render();}
+async function patchRow(id,obj){const t=await sbToken();if(!t)throw new Error("Session expirée");const r=await fetch(SB_URL+"/rest/v1/scans?id=eq."+id,{method:"PATCH",headers:Object.assign(sbH(t),{Prefer:"return=minimal"}),body:JSON.stringify(obj)});if(!r.ok)throw new Error("Erreur "+r.status);}
+async function classifyAll(){
+  if(S.clsBusy)return;S.clsBusy=true;S.clsStop=false;S.clsErr="";let done=0,found=0,fail=0;
+  const todo=(S.sbRows||[]).filter(x=>x.kind==="saved"&&!x.class_at);
+  for(const x of todo){
+    if(S.clsStop)break;S.clsMsg="Classement "+(done+fail+1)+" / "+todo.length+" : "+(x.artist||"?")+" – "+(x.title||"?");render();
+    try{const o=clsFromJson(parseJson(await gem(CLASS_PROMPT(x),true)),x);await patchRow(x.id,o);Object.assign(x,o);done++;if(o.camelot)found++;}
+    catch(e){if(e&&(e.status===429||e.status===403||e.status===400||e.status===401)){S.clsErr=(e.message||"Erreur")+" — arrêt (quota ou clé). Relance plus tard.";break;}fail++;}
+    await sleep(2500);}
+  S.clsBusy=false;S.clsMsg=S.clsErr?"":"Terminé : "+done+" classé(s), dont "+found+" avec tonalité"+(fail?", "+fail+" en échec":"")+".";render();}
 /* ---------- fiche ---------- */
 function newRec(c){
   c=c||{};
@@ -254,7 +344,7 @@ async function save(){
     const row=buildRow(r,n,""),nn=v=>(v==null||v==="")?null:String(v).slice(0,1000);
     const extra={n,audio:row[5],complet:row[6],mix_identique:row[7],mediane:row[8],min:row[9],max:row[10],derniere_vente:row[11],remarques_prix:row[12],discogs:row[14],pressing:row[15],statut:row[16],date:row[17],ident:r.ident,notes:r.notes};
     Object.keys(extra).forEach(k=>{if(extra[k]===""||extra[k]==null)delete extra[k];});
-    const ins=await fetch(SB_URL+"/rest/v1/scans",{method:"POST",headers:Object.assign(sbH(tok),{Prefer:"return=minimal"}),body:JSON.stringify({kind:"saved",artist:nn(r.artist),title:nn(r.title),label:nn(r.label),catno:nn(r.catno),country:nn(r.country),year:nn(r.year),format:nn(r.format),mixes:nn(r.mixes),barcode:nn(r.barcode),confidence:nn(r.conf),extra,photo_path:photo})});
+    const ins=await fetch(SB_URL+"/rest/v1/scans",{method:"POST",headers:Object.assign(sbH(tok),{Prefer:"return=minimal"}),body:JSON.stringify(Object.assign({kind:"saved",artist:nn(r.artist),title:nn(r.title),label:nn(r.label),catno:nn(r.catno),country:nn(r.country),year:nn(r.year),format:nn(r.format),mixes:nn(r.mixes),barcode:nn(r.barcode),confidence:nn(r.conf),extra,photo_path:photo},clsFromRec(r)))});
     if(!ins.ok)throw new Error("Enregistrement refusé ("+ins.status+")");
     S.saved={n,todo:row[16]};S.sbRows=undefined;S.dupOk=false;S.dups=[];S.view="done";render();
   }catch(e){
@@ -327,9 +417,12 @@ function vDetail(){
   const curSel=h("select",{});[["EUR","€ euros"],["USD","$ dollars"],["GBP","£ livres"]].forEach(o=>curSel.append(h("option",{value:o[0],text:o[1]})));curSel.value=r.cur;curSel.addEventListener("change",()=>{r.cur=curSel.value;upd();});
   const idSel=h("select",{});["À vérifier","Oui","Probable","Non"].forEach(o=>idSel.append(h("option",{value:o,text:o})));idSel.value=r.ident;idSel.addEventListener("change",()=>{r.ident=idSel.value;});
   const rate=(k,l)=>{const i=h("input",{type:"number",step:"0.01",inputmode:"decimal"});i.value=S.rates[k];i.addEventListener("input",()=>{const v=parseFloat(i.value);if(v>0){S.rates[k]=v;try{localStorage.setItem("vs_rates",JSON.stringify(S.rates))}catch(e){}upd();}});return h("div",null,h("label",{class:"f",text:l}),i);};
+  const tq=trackQueries(r),ti=Math.min(S.trk||0,tq.length-1);
+  const trkSel=h("select",{});tq.forEach((o,i)=>trkSel.append(h("option",{value:i,text:o.label+" — "+o.q})));trkSel.value=ti;trkSel.addEventListener("change",()=>{S.trk=+trkSel.value;render();});
+  const camEl=h("div",{class:"eur"}),camUpd=()=>{const k=parseKey(r.mkey);camEl.textContent=k?k.camelot+" · compatibles : "+camCompat(k.camelot).slice(1).join(" ")+" ("+k.name+")":(r.mkey?"tonalité non reconnue (ex. A minor, F#m)":"");};
   const srcRows=r.sources.map((s,i)=>{const u=h("input",{type:"url",placeholder:"lien trouvé (https://…)"});u.value=s.url;u.addEventListener("input",()=>{s.url=u.value.trim();});
     const st=h("select",{});STATES.forEach(o=>st.append(h("option",{value:o[0],text:o[1]})));st.value=s.st;st.addEventListener("change",()=>{s.st=st.value;});
-    return h("div",{class:"src"},link(SOURCES[i][1](q(r)),SOURCES[i][0]+" ↗"),u,st);});
+    return h("div",{class:"src"},link(SOURCES[i][1](encodeURIComponent(tq[ti].q)),SOURCES[i][0]+" ↗"),u,st);});
   const pre=h("div",{class:"note",text:""});
   const main=h("main",null,
     S.err?h("div",{class:"err",text:S.err}):null,
@@ -341,9 +434,16 @@ function vDetail(){
     field("Mixes / faces (avec durées)","mixes",{area:true}),
     field("Code-barres / matrice","barcode"),
     h("h2",{text:"Audio (toutes sources)"}),
-    h("div",{class:"note",text:"Touche une source pour la chercher, colle le lien trouvé et indique si c'est complet ou un extrait. Les liens sont des recherches, rien n'est vérifié automatiquement."}),
+    h("button",{class:"btn",disabled:S.autoBusy,onclick:autoFind,text:S.autoBusy?"Recherche…":"🔎 Trouver audio, BPM et tonalité automatiquement"}),
+    S.autoMsg?h("div",{class:"note",text:S.autoMsg}):null,
+    h("div",{class:"note",text:"Ou cherche toi-même : choisis la piste, les requêtes sont nettoyées (sans « promo 12 pouces », feat., etc.). Colle le lien trouvé et indique si c'est complet ou un extrait."}),
+    h("div",null,h("label",{class:"f",text:"Piste à chercher"}),trkSel),
     srcRows,
     h("div",null,h("label",{class:"f",text:"Mix identique à celui du disque ?"}),idSel),
+    h("h2",{text:"Classification (roue de Camelot)"}),
+    h("div",{class:"note",text:"BPM, tonalité et genre servent à classer tes disques et à les mixer. Le bouton « Trouver » les cherche sur Beatport, Traxsource, Tunebat, Discogs… Vérifie, corrige si besoin."}),
+    h("div",{class:"g3"},field("BPM","bpm",{type:"number",mode:"decimal"}),field("Tonalité","mkey",{ph:"ex. A minor",after:camUpd}),field("Énergie (1-10)","energy",{type:"number",mode:"numeric"})),
+    camEl,field("Genre / sous-genre","genre",{ph:"ex. Deep House"}),
     h("h2",{text:"Prix (30 dernières ventes Discogs)"}),
     h("div",{class:"note"},link("https://www.discogs.com/search/?type=release&q="+encodeURIComponent((r.catno+" "+r.artist+" "+r.title).trim()),"Ouvrir la fiche Discogs ↗")," puis recopie Statistiques : médiane, bas, haut, dernière vente."),
     h("div",null,h("label",{class:"f",text:"Devise de la fiche"}),curSel),
@@ -356,7 +456,7 @@ function vDetail(){
     field("Page Discogs (URL)","discogs",{type:"url",ph:"https://www.discogs.com/release/…"}),
     field("Remarques sur le pressage","pressing",{area:true}),
     h("p",{class:"note",text:"Identification : "+(CL[r.conf]?CL[r.conf][0]:"saisie manuelle")+(r.notes?" — "+r.notes:"")}));
-  upd();
+  upd();camUpd();
   return [head("Fiche disque",back(()=>{S.view=S.cands.length?"results":"scan";render();})),main,
     h("div",{class:"bottom",style:"margin:0;padding-left:16px;padding-right:16px"},h("button",{class:"btn",onclick:()=>{if(!r.artist.trim()||!r.title.trim()){S.err="Artiste et titre sont requis.";render();return;}save();},text:"Enregistrer dans ma collection"}))];
 }
@@ -436,8 +536,8 @@ async function openPhoto(path){
     if(!r.ok)throw new Error(r.status);const j=await r.json();window.open(SB_URL+"/storage/v1"+j.signedURL,"_blank","noopener");}
   catch(e){alert("Photo introuvable.");}}
 function exportCsv(rows){
-  const q=v=>'"'+String(v==null?"":v).replace(/"/g,'""')+'"',H=["N°","Artiste","Titre","Label","Réf.","Pays","Année","Format","Mixes","Code-barres","Médiane (€)","Min (€)","Max (€)","Dernière vente","Discogs","Pressing","Statut","Date"];
-  const L=rows.filter(x=>x.kind==="saved").sort((a,b)=>(+((a.extra||{}).n)||0)-(+((b.extra||{}).n)||0)).map(x=>{const e=x.extra||{};return [e.n,x.artist,x.title,x.label,x.catno,x.country,x.year,x.format,x.mixes,x.barcode,e.mediane,e.min,e.max,e.derniere_vente,e.discogs,e.pressing,e.statut,e.date||x.created_at.slice(0,10)].map(q).join(",");});
+  const q=v=>'"'+String(v==null?"":v).replace(/"/g,'""')+'"',H=["N°","Artiste","Titre","Label","Réf.","Pays","Année","Format","Mixes","Code-barres","Médiane (€)","Min (€)","Max (€)","Dernière vente","Discogs","Pressing","Statut","Date","BPM","Tonalité","Camelot","Genre","Énergie"];
+  const L=rows.filter(x=>x.kind==="saved").sort((a,b)=>(+((a.extra||{}).n)||0)-(+((b.extra||{}).n)||0)).map(x=>{const e=x.extra||{};return [e.n,x.artist,x.title,x.label,x.catno,x.country,x.year,x.format,x.mixes,x.barcode,e.mediane,e.min,e.max,e.derniere_vente,e.discogs,e.pressing,e.statut,e.date||x.created_at.slice(0,10),x.bpm,x.musical_key,x.camelot,x.genre,x.energy].map(q).join(",");});
   const blob=new Blob(["\ufeff"+[H.map(q).join(","),...L].join("\n")],{type:"text/csv;charset=utf-8"}),a=h("a",{href:URL.createObjectURL(blob),download:"ma-collection-music-smart-scan.csv"});document.body.append(a);a.click();a.remove();}
 function vColl(){
   if(S.sbRows===undefined&&!S.sbRowsErr){if(!S.sbLoading)loadSb();return [head("Collection"),h("main",null,h("div",{class:"banner"},"✦ Lecture de ta collection…"),h("div",{class:"bar"},h("i")))];}
@@ -447,15 +547,18 @@ function vColl(){
   const P=saved.map(x=>{const e=x.extra||{};return [num(e.mediane!=null?e.mediane:e.med),num(e.min),num(e.max)];}).filter(x=>x[0]!=null);
   const sum=i=>P.reduce((a,x)=>a+(x[i]||0),0),fmt=n=>Math.round(n).toLocaleString("fr-FR")+" €";
   const todo=saved.filter(x=>(x.extra||{}).statut==="À enrichir").length;
-  const list=all.filter(x=>x.kind===k&&(k==="scan"||!S.todo||(x.extra||{}).statut==="À enrichir")&&(!qq||[x.artist,x.title,x.label,x.catno].join(" ").toLowerCase().includes(qq)));
+  const camOk=x=>!S.cam||(x.id!==S.cam.id&&camCompat(S.cam.code).includes(x.camelot)&&(!S.cam.bpm||!x.bpm||Math.abs(x.bpm-S.cam.bpm)/S.cam.bpm<=0.06));
+  const list=all.filter(x=>x.kind===k&&camOk(x)&&(k==="scan"||!S.todo||(x.extra||{}).statut==="À enrichir")&&(!qq||[x.artist,x.title,x.label,x.catno].join(" ").toLowerCase().includes(qq)));
   const eur=v=>v==null||v===""?"":(typeof v==="number"?v+" €":String(v));
   const items=list.slice(0,150).map(x=>{const e=x.extra||{},o=S.open===x.id,med=eur(e.mediane!=null?e.mediane:e.med);
     return h("div",{class:"ci",onclick:()=>{S.open=o?null:x.id;render();}},
       h("div",{class:"t",text:(e.n?"#"+e.n+" ":"")+(x.artist||"?")+" – "+(x.title||"?")}),
       h("div",{class:"s",text:[x.label,x.catno,x.format].filter(Boolean).join(" · ")}),
+      (x.camelot||x.bpm||x.genre)?h("div",{class:"s",style:"color:var(--gold)",text:[x.camelot,x.bpm?x.bpm+" BPM":null,x.genre,x.release_year].filter(Boolean).join(" · ")}):null,
       h("div",{class:"p"},med?"Médiane "+med+(e.min&&e.max?" ("+eur(e.min)+" – "+eur(e.max)+")":""):h("span",{class:"todo",text:k==="scan"?"Recherche":"Prix à trouver"}),e.statut==="À enrichir"?h("span",{class:"todo",text:"  · À enrichir"}):null,"  · "+new Date(x.created_at).toLocaleDateString("fr-FR")),
-      o?h("div",null,h("pre",{text:"Mixes : "+(x.mixes||"")+"\nCode-barres : "+(x.barcode||"")+"\nConfiance : "+(x.confidence||"")+(e.audio?"\nAudio : "+e.audio:"")+(e.complet?"\nComplet/extrait : "+e.complet:"")+(e.mix_identique?"\nMix identique : "+e.mix_identique:"")+(e.remarques_prix?"\nPrix : "+e.remarques_prix:"")+(e.notes?"\nNotes : "+e.notes:"")+(e.pressing?"\nPressage : "+e.pressing:"")}),
+      o?h("div",null,h("pre",{text:"Mixes : "+(x.mixes||"")+"\nCode-barres : "+(x.barcode||"")+"\nConfiance : "+(x.confidence||"")+(e.audio?"\nAudio : "+e.audio:"")+(e.complet?"\nComplet/extrait : "+e.complet:"")+(e.mix_identique?"\nMix identique : "+e.mix_identique:"")+(e.remarques_prix?"\nPrix : "+e.remarques_prix:"")+(e.notes?"\nNotes : "+e.notes:"")+(e.pressing?"\nPressage : "+e.pressing:"")+(x.tracks_class&&x.tracks_class.length?"\nClassification : "+x.tracks_class.map(t=>[t.mix,t.bpm?t.bpm+" BPM":"",t.key,t.camelot].filter(Boolean).join(" · ")).join(" | "):"")+(x.energy?"\nÉnergie : "+x.energy+"/10":"")}),
         h("div",{style:"margin-top:6px"},x.photo_path?h("a",{href:"#",onclick:ev=>{ev.preventDefault();ev.stopPropagation();openPhoto(x.photo_path);},text:"Photo ↗"}):(/^https:\/\//.test(e.photo||"")?link(e.photo,"Photo (ancien Drive) ↗"):null)," ",/^https:\/\//.test(e.discogs||"")?link(e.discogs,"Discogs ↗"):null),
+        x.camelot?h("button",{class:"btn sec",style:"margin-top:8px",onclick:ev=>{ev.stopPropagation();S.cam={id:x.id,code:x.camelot,bpm:x.bpm,label:(x.artist||"")+" – "+(x.title||"")};S.open=null;render();},text:"🎛 Voir les disques qui se mixent avec (Camelot)"}):null,
         h("button",{class:"btn sec",style:"margin-top:8px",onclick:ev=>{ev.stopPropagation();shareDisc({a:x.artist,t:x.title,l:[x.label,x.catno].filter(Boolean).join(" – "),y:x.format,m:x.mixes,b:x.barcode,d:e.discogs});},text:"📤 Partager ce disque"})):null);});
   const search=h("input",{type:"search",placeholder:"Rechercher artiste, titre, label…"});search.value=S.q;search.addEventListener("input",()=>{S.q=search.value;const p=search.selectionStart;render();const n=document.querySelector("input[type=search]");if(n){n.focus();n.setSelectionRange(p,p);}});
   const kb=(v,l)=>h("button",{class:"pill",style:k===v?"border-color:#f5c542;color:#f5c542":"",onclick:()=>{S.sbKind=v;render();},text:l});
@@ -463,6 +566,11 @@ function vColl(){
     h("div",{class:"stats"},h("div",{class:"stat"},h("b",{text:saved.length}),h("span",{text:"disques"})),h("div",{class:"stat"},h("b",{text:P.length}),h("span",{text:"avec prix"})),
       h("div",{class:"stat"},h("b",{text:fmt(sum(0))}),h("span",{text:"total médiane"})),h("div",{class:"stat"},h("b",{text:P.length?(sum(0)/P.length).toFixed(2)+" €":"—"}),h("span",{text:"médiane moyenne / disque"}))),
     h("p",{class:"note",text:"Totaux sur les "+P.length+" disques chiffrés ; les autres ne sont pas comptés."}),
+    S.cam?h("div",{class:"okbox"},"Compatibles avec « "+S.cam.label+" » : "+camCompat(S.cam.code).join(" ")+(S.cam.bpm?" · "+S.cam.bpm+" BPM ±6 %":""),h("br"),h("button",{class:"pill",onclick:()=>{S.cam=null;render();},text:"✕ Retirer le filtre"})):null,
+    (()=>{const nU=saved.filter(x=>!x.class_at).length;return nU||S.clsMsg?h("div",null,
+      nU?h("button",{class:"btn sec",disabled:S.clsBusy,onclick:classifyAll,text:S.clsBusy?"Classement en cours…":"🎛 Classer BPM / tonalité / genre ("+nU+" à faire)"}):null,
+      S.clsBusy?h("button",{class:"pill",onclick:()=>{S.clsStop=true;},text:"Arrêter"}):null,
+      S.clsMsg?h("p",{class:"note",text:S.clsMsg}):null,S.clsErr?h("div",{class:"err",text:S.clsErr}):null):null;})(),
     h("div",{style:"display:flex;gap:8px;margin:8px 0"},kb("saved","Collection ("+saved.length+")"),kb("scan","Recherches ("+nC+")")),
     search,k==="saved"?h("button",{class:"btn sec",onclick:()=>{S.todo=!S.todo;render();},text:S.todo?"Voir tout":"Voir les "+todo+" à enrichir"}):null,items,
     h("button",{class:"btn sec",style:"margin-top:10px",onclick:()=>exportCsv(all),text:"⬇ Exporter ma collection (CSV)"}))];}

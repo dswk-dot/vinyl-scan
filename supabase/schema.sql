@@ -133,3 +133,22 @@ create policy "photos : lecture" on storage.objects for select to authenticated
   using (bucket_id='photos' and ((storage.foldername(name))[1] = auth.uid()::text or public.is_admin()));
 create policy "photos : suppression" on storage.objects for delete to authenticated
   using (bucket_id='photos' and ((storage.foldername(name))[1] = auth.uid()::text or public.is_admin()));
+
+-- 9) Classification des disques (BPM, tonalité, roue de Camelot, genre, année) -------
+alter table public.scans
+  add column if not exists bpm              numeric(5,1) check (bpm is null or (bpm between 40 and 220)),
+  add column if not exists musical_key      text,
+  add column if not exists camelot          text check (camelot is null or camelot ~ '^(1[0-2]|[1-9])[AB]$'),
+  add column if not exists genre            text,
+  add column if not exists release_year     int  check (release_year is null or (release_year between 1900 and 2100)),
+  add column if not exists energy           smallint check (energy is null or (energy between 1 and 10)),
+  add column if not exists tracks_class     jsonb,
+  add column if not exists class_source     text,
+  add column if not exists class_confidence text,
+  add column if not exists class_at         timestamptz;
+alter table public.scans
+  add column if not exists camelot_num  smallint generated always as (nullif(regexp_replace(camelot,'[^0-9]','','g'),'')::smallint) stored,
+  add column if not exists camelot_mode text     generated always as (nullif(right(camelot,1),'')) stored,
+  add column if not exists decade       int      generated always as ((release_year/10)*10) stored;
+create index if not exists scans_camelot_idx on public.scans (user_id, camelot_num, camelot_mode);
+create index if not exists scans_decade_idx  on public.scans (user_id, decade);
